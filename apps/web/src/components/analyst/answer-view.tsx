@@ -20,7 +20,7 @@ import dynamic from "next/dynamic";
 import { useId, useState } from "react";
 
 import { ProvenanceButton } from "@/components/data/provenance";
-import { SimpleTable, type SimpleColumn } from "@/components/data/simple-table";
+import { AnswerTable } from "@/components/analyst/answer-table";
 import { Chip } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/button";
 import { ChartFrame, VIZ } from "@/components/viz/shared";
@@ -48,18 +48,7 @@ function cell(kind: ColumnKind, row: Row, key: string) {
 }
 
 export function TableView({ block, compact }: { block: TableBlock; compact?: boolean }) {
-  const columns: SimpleColumn[] = block.columns.map((c) => ({
-    key: c.key,
-    label: c.label,
-    align: c.kind === "text" || c.kind === "date" ? undefined : "right",
-    render: (r) => cell(c.kind, r, c.key),
-  }));
-  return (
-    <div className="min-w-0">
-      <p className="mb-1.5 text-dense font-medium text-ink-2">{block.title}</p>
-      <SimpleTable columns={columns} rows={block.rows} empty="Nothing to show." rowKey={(_, i) => String(i)} minWidth={compact ? "22rem" : "30rem"} />
-    </div>
-  );
+  return <AnswerTable block={block} cell={cell} compact={compact} />;
 }
 
 type BarItem = { label: string; title?: string; value: number; text: string };

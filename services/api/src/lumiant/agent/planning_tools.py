@@ -417,6 +417,108 @@ def customer_commitment(ctx: ToolContext, a: CommitmentArgs) -> ToolOutput:
     )
 
 
+def purchase_plan(ctx: ToolContext, a: NoArgs) -> ToolOutput:
+    out = _svc(ctx).purchase_plan(ctx.principal)
+    s = out["summary"]
+    lines = out["lines"]
+    totals = ", ".join(f"{v} {k}" for k, v in s["totals"].items())
+    answer = (
+        f"{s['lines']} purchase lines are needed for open orders"
+        + (f", about {totals} with the recommended suppliers" if totals else "")
+        + "."
+    )
+    if s["overdue"]:
+        first = next(ln for ln in lines if ln["release_overdue"])
+        answer += (
+            f" {s['overdue']} should already have been ordered, e.g. {first['quantity']} {first['item_id']}"
+            + (f" from {first['supplier_name']}" if first["supplier_name"] else "")
+            + f" (order by {first['release']})."
+        )
+    if s["without_supplier"]:
+        answer += f" {s['without_supplier']} have no eligible supplier yet."
+    cols = [
+        ("item_id", "Item", "text"),
+        ("warehouse_id", "Warehouse", "text"),
+        ("quantity", "Quantity", "qty"),
+        ("release", "Order by", "date"),
+        ("need", "Needed", "date"),
+        ("supplier_name", "Supplier", "text"),
+        ("total_cost", "Cost", "money"),
+        ("earliest_delivery", "Delivery", "date"),
+    ]
+    rows = [{**ln, "uom": "", "supplier_name": ln["supplier_name"] or "no eligible supplier"} for ln in lines]
+    return ToolOutput(
+        "purchase_plan",
+        "Purchase plan",
+        answer,
+        [_table("What to buy, from whom", cols, rows)],
+        None,
+        [{"code": "recommendation_only", "message": "No purchase order is created or approved."}],
+        ["Compare suppliers for the first item", "Can we move stock instead of buying?"],
+        out,
+    )
+
+
+def lead_time_review(ctx: ToolContext, a: ItemFilterArgs) -> ToolOutput:
+    out = _svc(ctx).lead_times(ctx.principal)
+    rows = [r for r in out["rows"] if a.item_id is None or r["item_id"] == a.item_id]
+    if a.item_id and rows:
+        r = rows[0]
+        when = f"{r['lead_days']} working days" if r["lead_days"] is not None else "not maintained"
+        answer = f"{r['item_id']} ({r['procurement']}): planning lead time {when}"
+        if r["total_days"] is not None:
+            answer += f", {r['total_days']} days including receiving and inspection"
+        if r["fastest_supplier"]:
+            answer += f"; fastest approved quote {r['fastest_days']} days from {r['fastest_supplier']}"
+        answer += "." + (f" {r['note']}" if r["note"] else "")
+    else:
+        s = out["summary"]
+        answer = f"Lead times reviewed for {s['items']} items: {s['missing']} missing and {s['check']} to check."
+        first = next((r for r in rows if r["status"] == "missing"), None)
+        if first:
+            answer += f" {first['item_id']}: {first['note']}"
+    cols = [
+        ("item_id", "Item", "text"),
+        ("warehouse_id", "Warehouse", "text"),
+        ("procurement", "Make / buy", "text"),
+        ("lead_days", "Lead time (days)", "int"),
+        ("total_days", "Total (days)", "int"),
+        ("fastest_supplier", "Fastest supplier", "text"),
+        ("status", "Status", "text"),
+    ]
+    out = {**out, "rows": rows}
+    return ToolOutput(
+        "lead_time_review", "Lead times", answer, [_table("Lead time per item", cols, rows)], None, [], [], out
+    )
+
+
+def inventory_balance(ctx: ToolContext, a: NoArgs) -> ToolOutput:
+    out = _svc(ctx).balance(ctx.principal)
+    s = out["summary"]
+    parts = [f"{v} {k.replace('_', ' ')}" for k, v in sorted(s.items())]
+    answer = "Inventory balance by item and warehouse: " + ", ".join(parts) + "."
+    for t in out["transfers"][:2]:
+        answer += f" Move {t['quantity']} {t['item_id']} from {t['source']} to {t['destination']} before buying."
+    cols = [
+        ("item_id", "Item", "text"),
+        ("source", "From", "text"),
+        ("destination", "To", "text"),
+        ("quantity", "Quantity", "qty"),
+    ]
+    rows = [{**t, "uom": ""} for t in out["transfers"]]
+    out = {**out, "summary": {**s, "transfers": len(rows)}}
+    return ToolOutput(
+        "inventory_balance",
+        "Inventory balance",
+        answer,
+        [_table("Transfers to rebalance", cols, rows)] if rows else [],
+        None,
+        [{"code": "recommendation_only", "message": "No transfer or order is created."}],
+        ["What do we need to buy?"],
+        out,
+    )
+
+
 PLANNING_TOOLS = (
     ToolDef(
         "order_fulfilment",
@@ -452,6 +554,27 @@ PLANNING_TOOLS = (
         CommitmentArgs,
         (Permission.INVENTORY_READ, Permission.COST_READ),
         customer_commitment,
+    ),
+    ToolDef(
+        "purchase_plan",
+        "Purchase plan: raw materials and parts still to buy for open customer orders, each with the recommended supplier, cost, order-by date and delivery against the need date.",
+        NoArgs,
+        (Permission.INVENTORY_READ, Permission.COST_READ),
+        purchase_plan,
+    ),
+    ToolDef(
+        "lead_time_review",
+        "Lead time per item (production or delivery, plus receiving and inspection) next to supplier quotes; flags items with no lead time.",
+        ItemFilterArgs,
+        (Permission.INVENTORY_READ,),
+        lead_time_review,
+    ),
+    ToolDef(
+        "inventory_balance",
+        "Inventory balance per warehouse: shortages ahead, stock below safety stock, spare stock, and transfers to rebalance before buying.",
+        NoArgs,
+        (Permission.INVENTORY_READ,),
+        inventory_balance,
     ),
     ToolDef(
         "duplicate_items",

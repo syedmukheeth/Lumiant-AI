@@ -35,7 +35,7 @@
 
 | Suite | Result |
 |---|---|
-| API (pytest) | 786 passed, 6 skipped (Redis/Postgres-gated) |
+| API (pytest) | 793 passed, 6 skipped (Redis/Postgres-gated) |
 | Lint and types | ruff, ruff format, mypy strict clean; web eslint and tsc clean |
 | Web unit (vitest) | 80 passed |
 | Browser (Playwright, incl. production build) | full run 36 passed, 0 failed |

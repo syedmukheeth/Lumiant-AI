@@ -17,7 +17,7 @@ export type Selection = { kind: SelectionKind; id: string; label?: string };
 export type ChatContext = {
   page?: string;
   widget?: string;
-  filters?: { warehouse_id?: string; item_group?: string; stage?: string; stock_status?: string };
+  filters?: { warehouse_id?: string; item_group?: string; stage?: string; stock_status?: string; abc_class?: string };
   selections?: Selection[];
 };
 

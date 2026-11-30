@@ -27,3 +27,14 @@ On 23 Nov the files were first missing from the project, and integration was cor
 - **Thin teal line removed.** It was part of the supplied light-mode image itself: pixel rows 0–1 were a full-width teal band (`#045b62`, `#3d8086`), not CSS. Only those two rows were cropped. Nothing else changed: same colours, same proportions, no redraw.
 - **Originals kept unchanged** in `docs/brand/lumiant-logo-light.original.png` and `docs/brand/lumiant-logo-dark.original.png` (`FF3A949250DDEAC8`, `095F0B2476D9C3E8`).
 - Verified in the browser in both themes; the dark logo is never shown on a light background.
+
+## 29 Nov 2026: transparent backgrounds, no box behind the logo
+
+On the redesigned near-black theme the dark logo's own navy background (and, on light pages, the light logo's white background) showed as a rectangle. Both files now have **transparent backgrounds**:
+
+- **Method:** an exact colour-to-alpha pass removes the supplied background colour (dark: navy `#101a2e`; light: white). It recovers each pixel's colour and opacity, so no part of the artwork is redrawn or recoloured. Near-invisible alpha (3/255 or less) from the export noise is cleared.
+- **Fidelity check:** compositing the new files back over their original backgrounds reproduces the supplied images. The maximum channel difference is 1/255 (rounding) for the dark file and 0 for the light file.
+- **Files:** `apps/web/public/brand/lumiant-logo-dark.png` is 232×75 RGBA (`7487E5FF5EAC1CC6`). `lumiant-logo-light.png` is 230×78 RGBA (`DEA9AF608A522950`).
+- **Earlier versions kept unchanged:** the supplied originals are in `docs/brand/lumiant-logo-*.original.png`, and the previous opaque cropped light file is `docs/brand/lumiant-logo-light.cropped-opaque.png`.
+- **Component:** `BrandLogo` no longer draws a plate. The `plate` prop is removed, and the logo sits directly on any surface in both themes (sidebar, sign-in, landing page, mobile header).
+- **Visual baselines** (`e2e/visual.spec.ts-snapshots`) are re-recorded for the intentional change.

@@ -477,11 +477,19 @@ def build(as_of: date) -> SyntheticDataset:
             }
         )
 
-    # Delivery history: Alpha cheap but 12% rejected; Beta reliable; Gamma fast, one late; Omega no recent history.
-    for n, m in enumerate((-300, -240, -180, -120)):
-        po(f"PO-A{n}", "SUP-ALPHA", "RM-IMPELLER", "50", "800", m, m, "6")
-        po(f"PO-B{n}", "SUP-BETA", "RM-IMPELLER", "50", "860", m, m - 1, "0")
-        po(f"PO-G{n}", "SUP-GAMMA", "RM-IMPELLER", "20", "970", m, m + (6 if n == 2 else 0), "0")
+    # Twelve months of delivery history (supplier trends):
+    # Alpha: cheapest, but its price creeps up and its rejection rate climbs (12.0% overall: 72 of 600 rejected).
+    # Beta: reliable, a day early, price nearly flat. Gamma: price easing, fast, one delivery 6 days late.
+    # Omega: no recent history.
+    alpha_price = ("760", "765", "771", "776", "780", "786", "792", "797", "803", "808", "814", "820")
+    alpha_rejected = ("2", "3", "4", "4", "5", "6", "6", "7", "8", "8", "9", "10")
+    beta_price = ("852", "855", "853", "857", "858", "856", "860", "861", "859", "863", "864", "866")
+    gamma_price = ("995", "990", "988", "984", "980", "975", "972", "968", "964", "960", "957", "952")
+    for n in range(12):
+        m = -345 + 30 * n
+        po(f"PO-A{n}", "SUP-ALPHA", "RM-IMPELLER", "50", alpha_price[n], m, m, alpha_rejected[n])
+        po(f"PO-B{n}", "SUP-BETA", "RM-IMPELLER", "50", beta_price[n], m, m - 1, "0")
+        po(f"PO-G{n}", "SUP-GAMMA", "RM-IMPELLER", "20", gamma_price[n], m, m + (6 if n == 6 else 0), "0")
     po("PO-O0", "SUP-OMEGA", "RM-IMPELLER", "10", "780", -400, -400, "0")
     po("PO-S0", "SUP-SEALS", "RM-SEAL", "100", "400", -60, -60, "1")
     po("PO-OPEN-CAS", "SUP-IRON", "RM-CASING", "20", "1080", 9, None)  # open: arrives in 9 days

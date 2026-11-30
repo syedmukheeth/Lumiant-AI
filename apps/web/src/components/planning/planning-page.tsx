@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, HeartHandshake } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { BalanceView } from "@/components/planning/procurement-views";
 import { DateCell, PlanningIssues, Qty, RecommendationNote, Stat } from "@/components/planning/shared";
 import { SimpleTable, type SimpleColumn } from "@/components/data/simple-table";
 import { ErrorState, Panel, Skeleton } from "@/components/data/widget";
@@ -22,6 +23,7 @@ const TABS = [
   { id: "fulfilment", label: "Order fulfilment", blurb: "Can each open customer order line be delivered on time: from stock, open purchase orders, approved alternates or new make/buy: and if not, why." },
   { id: "materials", label: "Material plan", blurb: "What to buy or make, how much and by when, from BOMs, usable stock and open supply. Shared components are planned once." },
   { id: "bom", label: "BOM explorer", blurb: "Every component needed to make a quantity of an item, through all levels, with scrap and yield." },
+  { id: "balance", label: "Inventory balance", blurb: "Is stock in the right place? Usable stock against safety stock, shortages ahead and spare stock per warehouse, with transfers to rebalance before buying." },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -261,6 +263,7 @@ export function PlanningPage() {
       {tab === "fulfilment" && <FulfilmentView />}
       {tab === "materials" && <MaterialPlanView />}
       {tab === "bom" && <BomView />}
+      {tab === "balance" && <BalanceView />}
     </div>
   );
 }

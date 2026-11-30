@@ -23,10 +23,14 @@ import {
  * This state outlives page changes, so it holds what one user was allowed to see. Sign-out must call resetAnalyst,
  * and the shell binds the signed-in user so that a different user never inherits it.
  */
+/** What every answer should cover, chosen in the Analyst filter bar (sent as screen context; narrows, never widens). */
+export type AnalystFilters = NonNullable<ChatContext["filters"]>;
+
 export type Turn = {
   id: number;
   question: string;
   selections: Selection[];
+  filters?: AnalystFilters;
   steps: Step[];
   blocks: Block[];
   answer?: ChatAnswer;
@@ -42,11 +46,12 @@ type State = {
   turns: Turn[];
   busy: boolean;
   board: Pin[];
+  filters: AnalystFilters;
 };
 
 const MAX_SELECTIONS = 5;
 const BOARD_KEY = "lumiant-analyst-board";
-const EMPTY: State = { open: false, lens: false, selections: [], turns: [], busy: false, board: [] };
+const EMPTY: State = { open: false, lens: false, selections: [], turns: [], busy: false, board: [], filters: {} };
 const listeners = new Set<() => void>();
 let nextId = 1;
 let owner: string | null = null;
@@ -137,6 +142,25 @@ export function resetAnalyst() {
   set(EMPTY);
 }
 
+/** Set or clear one Analyst filter. Filters belong to the signed-in user and are reset with the rest of the state. */
+export function setAnalystFilter(key: keyof AnalystFilters, value: string | undefined) {
+  set((s) => {
+    const next = { ...s.filters };
+    if (value) next[key] = value.slice(0, 64);
+    else delete next[key];
+    return { filters: next };
+  });
+}
+
+export function clearAnalystFilters() {
+  set({ filters: {} });
+}
+
+/** The filters a question is asked with: the page's own filters, overridden by the Analyst filter bar. */
+export function currentFilters(): AnalystFilters {
+  return { ...(screenContext().filters ?? {}), ...state.filters };
+}
+
 export function openDock(open = true) {
   set({ open });
 }
@@ -205,10 +229,11 @@ export async function ask(question: string): Promise<void> {
   const started = generation;
   const selections = state.selections;
   const history = toHistory(state.turns);
-  set((s) => ({ open: true, busy: true, turns: [...s.turns, { id, question: q, selections, steps: [], blocks: [] }] }));
+  const filters = currentFilters();
+  set((s) => ({ open: true, busy: true, turns: [...s.turns, { id, question: q, selections, filters, steps: [], blocks: [] }] }));
   try {
     const answer = await streamChat(
-      { message: q, context: { ...screenContext(), selections }, history },
+      { message: q, context: { ...screenContext(), filters, selections }, history },
       (event) => {
         if (event.type === "step") {
           updateTurn(id, (t) => ({ steps: [...t.steps.filter((x) => x.id !== event.id), event] }));

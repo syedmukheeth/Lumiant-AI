@@ -55,7 +55,7 @@ export default function LoginPage() {
       <div className="flex items-center justify-between">
         <div className="rise flex flex-col items-start gap-2">
           <h1 className="sr-only">Sign in to Lumiant</h1>
-          <BrandLogo height={52} plate />
+          <BrandLogo height={52} />
           <p className="pl-2 text-xs text-ink-3">Inventory intelligence platform</p>
         </div>
         <ThemeToggle />

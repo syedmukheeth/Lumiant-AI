@@ -5,7 +5,8 @@ import { Bot, Crosshair, Send, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { AnswerBody, BlockView, Trace } from "@/components/analyst/answer-view";
-import { openDock, setLens } from "@/components/analyst/store";
+import { AnalystFilterBar, FilterChips } from "@/components/analyst/filter-bar";
+import { type AnalystFilters, currentFilters, openDock, setLens } from "@/components/analyst/store";
 import { Chip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
@@ -15,7 +16,7 @@ import { ASK_EVENT } from "@/lib/ask";
 import { enterDelay } from "@/lib/motion";
 import { queries } from "@/lib/queries";
 
-type Turn = { id: number; question: string; steps: Step[]; blocks: Block[]; response?: ChatAnswer; error?: string };
+type Turn = { id: number; question: string; filters: AnalystFilters; steps: Step[]; blocks: Block[]; response?: ChatAnswer; error?: string };
 
 export function AssistantPage() {
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -36,11 +37,12 @@ export function AssistantPage() {
     if (q.length < 2 || pending) return;
     const id = next.current++;
     const history = toHistory(turnsRef.current.map((t) => ({ question: t.question, answer: t.response })));
-    setTurns((t) => [...t, { id, question: q, steps: [], blocks: [] }]);
+    const filters = currentFilters();
+    setTurns((t) => [...t, { id, question: q, filters, steps: [], blocks: [] }]);
     setText("");
     setPending(true);
     try {
-      const response = await streamChat({ message: q, context: { page: "assistant" }, history }, (event) => {
+      const response = await streamChat({ message: q, context: { page: "assistant", filters }, history }, (event) => {
         if (event.type === "step") update(id, (t) => ({ steps: [...t.steps.filter((s) => s.id !== event.id), event] }));
         else if (event.type === "block") update(id, (t) => ({ blocks: [...t.blocks, event.block] }));
       });
@@ -102,6 +104,8 @@ export function AssistantPage() {
         }
       />
 
+      <AnalystFilterBar />
+
       {turns.length === 0 && (
         <div className="rise panel p-4 sm:p-5" style={enterDelay(1)}>
           <p className="mb-3 flex items-center gap-1.5 text-dense font-medium text-ink-2">
@@ -122,7 +126,10 @@ export function AssistantPage() {
           const running = !t.response && !t.error;
           return (
             <li key={t.id} className="space-y-2">
-              <p className="ml-auto w-fit max-w-[85%] rounded-panel rounded-br-[0.25rem] bg-surface-3 px-3.5 py-2 text-sm text-ink shadow-e1">{t.question}</p>
+              <div className="ml-auto w-fit max-w-[85%] space-y-1 rounded-panel rounded-br-[0.25rem] bg-surface-3 px-3.5 py-2 text-sm text-ink shadow-e1">
+                <p>{t.question}</p>
+                <FilterChips filters={t.filters} testId="turn-filters" />
+              </div>
               <div className="panel p-4 sm:p-5">
                 <Trace steps={t.steps} running={running} />
                 {running && t.blocks.length > 0 && (

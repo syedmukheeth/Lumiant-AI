@@ -15,3 +15,15 @@ Procurement decisions combine the MRP (what, how much and when) with supplier ev
 | No approved source? | sourcing gap; "do not raise a purchase order until procurement reviews" | S60 |
 
 **Not automated, by design:** creating, approving or sending purchase orders; contacting suppliers; changing master data. **Not built yet:** supplier risk scoring beyond quality and delivery, contract and BPA price validity, purchase return documents, FX rates and charges from canonical data.
+
+## Purchase plan, lead times and inventory balance (29 Nov 2026)
+
+`planning/procurement_plan.py`, served by `GET /api/planning/purchase-plan` (cost access), `/lead-times` and `/balance`:
+
+| View | What it answers | Where |
+|---|---|---|
+| Purchase plan | Every planned buy order for open customer orders, with the recommended supplier (balanced policy), its cost, order-by date (overdue flagged), delivery against the need date, a faster eligible supplier when the best-value one is late, the customer orders served, and a hint when another warehouse holds spare stock | Procure › Purchase plan; assistant `purchase_plan` |
+| Lead times | Planning lead time plus receiving and inspection per item and warehouse, next to every supplier's quote. Missing lead times are flagged (never zero), and planning values slower than the fastest approved quote are marked | Item master › Lead times; assistant `lead_time_review` |
+| Inventory balance | Usable stock against safety stock, projected shortage and spare stock per warehouse, and transfers from spare to short before buying. Transfer time and cost are not assumed | Orders & materials › Inventory balance; assistant `inventory_balance` |
+
+All three are recommendations: no purchase order, transfer or master-data change is created.

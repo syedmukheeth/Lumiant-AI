@@ -42,6 +42,7 @@ class ContextFilters(_Strict):
     item_group: Code | None = None
     stage: Code | None = None
     stock_status: Code | None = None
+    abc_class: Code | None = None
 
 
 class ChatContext(_Strict):

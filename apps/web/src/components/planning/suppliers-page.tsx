@@ -1,9 +1,16 @@
 "use client";
 
 import { Trophy } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useState } from "react";
 
 import { DateCell, PlanningIssues, RecommendationNote } from "@/components/planning/shared";
+
+// The trend charts (Recharts) load only after a comparison is shown, keeping the page's first load in its bundle budget.
+const SupplierTrends = dynamic(() => import("@/components/planning/supplier-trends").then((m) => m.SupplierTrends), {
+  ssr: false,
+  loading: () => <div className="skeleton h-80 rounded-control" aria-hidden />,
+});
 import { ErrorState, Panel, Skeleton } from "@/components/data/widget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -170,6 +177,7 @@ export function SuppliersPage() {
           </div>
         </Panel>
       ) : null)}
+      {data && !error && <SupplierTrends item={data.item_id} />}
     </div>
   );
 }

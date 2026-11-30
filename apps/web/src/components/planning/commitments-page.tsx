@@ -85,7 +85,7 @@ function Feasibility({ o }: { o: SourcingOption }) {
 function OptionsTable({ a }: { a: CommitmentAnalysis }) {
   const multi = new Set(a.options.map((o) => o.material_id)).size > 1;
   return (
-    <DataTable minWidth="74rem">
+    <DataTable minWidth="60rem">
       <thead>
         <HeadRow>
           <Th>Option</Th>
@@ -132,7 +132,7 @@ function OptionsTable({ a }: { a: CommitmentAnalysis }) {
                 </span>
               )}
             </Td>
-            <Td><Feasibility o={o} /></Td>
+            <Td className="w-56 max-w-56"><Feasibility o={o} /></Td>
           </Tr>
         ))}
       </tbody>

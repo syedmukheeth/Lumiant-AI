@@ -501,3 +501,29 @@ Append-only. Newest entry at the bottom. Template in `../00-context/CONTEXT_FLOW
   - Tried and reverted: dropping the idle `router.prefetch` to stop each page being requested three times. Clicks then waited for the server, so it stays.
 - **Still open (#71):** the web function cold start, API scale-out per parallel call, and no keep-warm on Hobby.
 - **Not committed or deployed:** this needs a PR and the owner's go to merge.
+
+## 2026-11-29 · S12 · Comprehensive planning, procurement and Analyst filters (owner's brief)
+- **Audit against the brief** (`docs/REQUIREMENTS_COVERAGE.md`):
+  - Already in `main`: alternates, BOM and order fulfilment, supplier lead times, price and quality comparison, the PO pre-check and the lifecycle review.
+  - Gaps: a purchase list for missing materials, a lead-time view, inventory balancing, duplicate explanations, the logo box, and Analyst filters.
+- **Re-applied:** supplier trends and the commitment table fix (ISSUES #74).
+- **Logo:**
+  - Both files now have transparent backgrounds (exact colour-to-alpha; re-compositing reproduces the supplied images).
+  - The `plate` prop is removed, so no box appears on any theme.
+  - Visual baselines re-recorded.
+- **Duplicates:** `planning/duplicate_review.py` adds, per pair:
+  - the reason in plain English and every check made;
+  - both records side by side;
+  - the usage of each code;
+  - a recommended action, with the code to keep, the reason, and steps.
+- **New views** (`planning/procurement_plan.py`):
+  - Purchase plan (`/api/planning/purchase-plan`, cost access, Procure › Purchase plan);
+  - Lead times (`/lead-times`, Item master tab);
+  - Inventory balance (`/balance`, Orders & materials tab, transfer suggestions; ISSUES #73).
+  - Assistant tools `purchase_plan`, `lead_time_review`, `inventory_balance`.
+- **Analyst filters:**
+  - A filter bar on the Assistant page and the dock (warehouse, item group, ABC class, stage, stock status), with chips on each question.
+  - `ContextFilters.abc_class` added.
+  - Narrowing now applies to every tool that accepts the filter (before: only 3 tools). The answer says when a filter cannot apply. Scope is checked as before.
+- **Answer tables:** search, sort, value filters for repeating columns, and CSV (formula-safe), on the returned rows only.
+- **Commands + results:** TEST_RUNS S12-1 … S12-4.

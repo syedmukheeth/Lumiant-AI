@@ -33,6 +33,23 @@ Rejection % and on-time % come from received deliveries of that item. With fewer
 
 The same three suppliers rank B, A, C (balanced), A first (lowest cost), C only (urgent, 5-day need) and B first (quality-critical) in combined C. If no single supplier has the capacity, a split across eligible suppliers in rank order is suggested (S55). Every result says "recommendation for review; no purchase order is created or approved".
 
+## Trends over time (28 Nov 2026)
+
+`GET /api/planning/supplier-trends?item=…` (cost access; audited; planning rate limit) and the **Supplier trends** panel under each comparison on `/suppliers`:
+
+- **What it shows:** unit price and the share rejected on receipt for every received purchase, one supplier per colour on a single scale. Each supplier gets a dashed **least-squares trendline**, a direction (rising, falling or flat), the change over the period and its on-time rate.
+- **Thresholds:** a trend needs at least 3 deliveries over 30 days. Shorter histories are listed as "not enough history", never extrapolated.
+- **When a move counts:** price moves under 1% a year, and rejection moves under 0.1 points a month, read as flat.
+- **Currencies:** purchases in another currency are listed and never drawn on the same price scale.
+- **Colours:** follow the supplier, not its rank, using the validated categorical palette in both themes.
+- **Accessibility:** direct labels and a table view are provided, because the light-mode aqua is below 3:1 contrast.
+- **No forecast:** trendlines describe the past and are not a price forecast.
+- **Demo data:** demo-delta now has 12 monthly deliveries for Alpha, Beta and Gamma.
+  - Alpha is cheapest, but its price rises about 5.5 SAR a month and its rejections climb (still 12.0% overall).
+  - Beta is nearly flat.
+  - Gamma's price is easing, with one late delivery.
+- **Tests:** `tests/unit/test_planning_trends.py`, the integration tests `test_supplier_trends_*`, and e2e in `planning.spec.ts`.
+
 ## Confidentiality
 
 Prices are cost-sensitive: no `cost:read`, no comparison (API, tool and matcher all refuse; tested). Lumiant has no supplier-facing access, so one supplier's quotation can never be shown to another.

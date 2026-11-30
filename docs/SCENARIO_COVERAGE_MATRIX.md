@@ -26,7 +26,7 @@ Notes:
 |---|---:|---|
 | Scenario harness `tests/unit/test_planning_scenarios.py` (5 YAML files, incl. `05_customer_commitment.yaml`) | 90 | 90 passed |
 | Integration `tests/integration/test_planning.py` (demo-delta: API, tools, scope, cost, grounding, commitment, 30 everyday-wording routing checks) | 45 | 45 passed |
-| Full API suite | 786 + 6 skipped | 786 passed, 6 skipped (need Redis or Postgres) |
+| Full API suite | 793 + 6 skipped | 793 passed, 6 skipped (need Redis or Postgres) |
 | Browser e2e (Playwright, production build) | 36 | 36 passed |
 | Lint and types | ruff, ruff format, mypy strict | clean |
 

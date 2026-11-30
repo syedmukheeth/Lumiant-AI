@@ -72,6 +72,35 @@ def suppliers(
     return _svc(container).suppliers(principal, item, qty, need_date=need_date, policy=policy, today=as_of)
 
 
+@router.get("/supplier-trends")
+def supplier_trends(
+    principal: CostReader,
+    item: Code,
+    container: Container = Depends(get_container),  # noqa: B008
+    as_of: AsOf = None,
+) -> dict[str, Any]:
+    return _svc(container).supplier_trends(principal, item, as_of)
+
+
+@router.get("/purchase-plan")
+def purchase_plan(
+    principal: CostReader,
+    container: Container = Depends(get_container),  # noqa: B008
+    as_of: AsOf = None,
+) -> dict[str, Any]:
+    return _svc(container).purchase_plan(principal, as_of)
+
+
+@router.get("/lead-times")
+def lead_times(principal: Reader, container: Container = Depends(get_container)) -> dict[str, Any]:  # noqa: B008
+    return _svc(container).lead_times(principal)
+
+
+@router.get("/balance")
+def balance(principal: Reader, container: Container = Depends(get_container), as_of: AsOf = None) -> dict[str, Any]:  # noqa: B008
+    return _svc(container).balance(principal, as_of)
+
+
 @router.get("/commitments")
 def commitments(
     principal: CostReader,

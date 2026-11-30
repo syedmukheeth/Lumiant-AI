@@ -319,3 +319,128 @@ def test_capability_gap_audit_row_fits_the_audit_columns(
     assert gap.reason_code == "capability_gap"
     assert all(len(r.reason_code or "") <= 64 for r in rows)
     assert all(len(r.dataset or "") <= 64 for r in rows)
+
+
+def test_supplier_trends_compare_suppliers_with_fitted_lines(
+    svc: PlanningService, principals: dict[str, Principal]
+) -> None:
+    out = svc.supplier_trends(principals["delta.admin"], "RM-IMPELLER", AS_OF)
+    by_id = {s["supplier_id"]: s for s in out["suppliers"]}
+    assert out["currency"] == "SAR"
+    assert by_id["SUP-ALPHA"]["price_trend"]["direction"] == "rising"  # cheapest today, but creeping up
+    assert by_id["SUP-ALPHA"]["rejection_trend"]["direction"] == "rising"
+    assert by_id["SUP-GAMMA"]["price_trend"]["direction"] == "falling"
+    assert by_id["SUP-BETA"]["rejection_trend"]["direction"] == "flat"
+    assert by_id["SUP-OMEGA"]["price_trend"] is None  # one purchase: listed, never extrapolated
+    assert len(by_id["SUP-ALPHA"]["points"]) == 12
+    assert any(f.startswith("Alpha Foundry") and "rising" in f for f in out["findings"])
+
+
+def test_supplier_trends_need_cost_access_and_history(svc: PlanningService, principals: dict[str, Principal]) -> None:
+    with pytest.raises(AppError) as exc:
+        svc.supplier_trends(principals["delta.planner"], "RM-IMPELLER", AS_OF)
+    assert exc.value.status_code == 403
+    with pytest.raises(AppError) as exc:
+        svc.supplier_trends(principals["delta.admin"], "RM-CASING", AS_OF)  # only an open PO, nothing received
+    assert exc.value.status_code == 404
+
+
+def test_duplicate_review_explains_the_match_and_the_action(
+    svc: PlanningService, principals: dict[str, Principal]
+) -> None:
+    f = next(
+        x
+        for x in svc.duplicates(principals["delta.admin"])["findings"]
+        if {x["item_a"], x["item_b"]} == {"RM-BOLT-M10", "RM-BOLT-M10B"}
+    )
+    r = f["review"]
+    assert "classified as a possible duplicate" in r["summary"]
+    checks = {c["check"]: c["result"] for c in r["checks"]}
+    assert checks["Numbers in the description (sizes, ratings)"] == "same"
+    assert checks["Unit of measure"] == "same"
+    assert checks["Manufacturer part number"] == "not_recorded"
+    assert {row["field"]: row["match"] for row in r["comparison"]}["Description"] == "similar"
+    rec = r["recommendation"]
+    assert rec["decision"] == "review_then_merge"
+    assert {rec["keep"], rec["retire"]} == {"RM-BOLT-M10", "RM-BOLT-M10B"}
+    assert rec["steps"][0].startswith("Confirm with engineering")
+    assert any("BOMs of" in s for s in rec["steps"])  # each code is used in a BOM: say which to update
+    assert set(r["usage"]) == {"RM-BOLT-M10", "RM-BOLT-M10B"}
+
+
+def test_purchase_plan_recommends_suppliers_and_flags_gaps(
+    svc: PlanningService, principals: dict[str, Principal]
+) -> None:
+    out = svc.purchase_plan(principals["delta.admin"], AS_OF)
+    lines = out["lines"]
+    impeller = [ln for ln in lines if ln["item_id"] == "RM-IMPELLER"]
+    assert impeller
+    assert impeller[0]["supplier_id"] == "SUP-BETA"  # Alpha fails quality, Omega's certificate expired, Zeta unapproved
+    assert impeller[0]["for_orders"]
+    copper = [ln for ln in lines if ln["item_id"] == "RM-COPPER"]
+    assert copper
+    assert copper[0]["supplier_id"] is None
+    assert out["summary"]["lines"] == len(lines)
+    assert out["recommendation_only"] is True
+    with pytest.raises(AppError) as exc:
+        svc.purchase_plan(principals["delta.planner"], AS_OF)
+    assert exc.value.status_code == 403
+
+
+def test_lead_times_flag_missing_and_slower_than_quoted(svc: PlanningService, principals: dict[str, Principal]) -> None:
+    rows = {(r["item_id"], r["warehouse_id"]): r for r in svc.lead_times(principals["delta.admin"])["rows"]}
+    copper = rows[("RM-COPPER", "RYD1")]
+    assert copper["status"] == "missing"
+    assert copper["lead_days"] is None  # unknown, never zero
+    impeller = rows[("RM-IMPELLER", "RYD1")]
+    assert impeller["status"] == "check"
+    assert impeller["fastest_days"] < impeller["lead_days"]
+    assert "PH-KIT-01" not in {k[0] for k in rows}  # phantom kits are never stocked or ordered
+    assert "SAR" not in json.dumps(svc.lead_times(principals["delta.planner"]), default=str)  # no prices
+
+
+def test_balance_suggests_transfers_before_buying(svc: PlanningService, principals: dict[str, Principal]) -> None:
+    out = svc.balance(principals["delta.admin"], AS_OF)
+    statuses = {(r["item_id"], r["warehouse_id"]): r["status"] for r in out["rows"]}
+    assert statuses[("FG-VALVE-50", "DMM1")] == "surplus"
+    assert statuses[("FG-VALVE-50", "JED1")] == "shortage"
+    t = next(t for t in out["transfers"] if t["item_id"] == "FG-VALVE-50" and t["destination"] == "JED1")
+    assert t["source"] == "DMM1"
+    assert "not maintained" in t["note"]  # transfer time and cost are never assumed
+
+
+@pytest.mark.parametrize(
+    ("question", "tool"),
+    [
+        ("What should we buy and from whom?", "purchase_plan"),
+        ("Give me the purchase list for the remaining raw materials", "purchase_plan"),
+        ("What is the lead time for RM-IMPELLER?", "lead_time_review"),
+        ("Which items have no lead times?", "lead_time_review"),
+        ("Can we move stock instead of buying?", "inventory_balance"),
+        ("Is our inventory balanced across warehouses so we don't run out of stock?", "inventory_balance"),
+    ],
+)
+def test_assistant_routes_procurement_questions(
+    agent: AgentService, principals: dict[str, Principal], question: str, tool: str
+) -> None:
+    out = agent.chat(principals["delta.admin"], question)
+    assert [c["name"] for c in out["tool_calls"]] == [tool], out["answer"]
+    assert out["grounding"]["passed"], out["grounding"]
+
+
+def test_analyst_filters_narrow_answers_and_say_when_they_cannot(
+    agent: AgentService, principals: dict[str, Principal]
+) -> None:
+    from lumiant.agent.context import ChatContext, ContextFilters
+
+    ctx = ChatContext(page="assistant", filters=ContextFilters(warehouse_id="RYD1", item_group="FASTENERS"))
+    out = agent.chat(principals["delta.admin"], "Which items are below reorder level?", ctx)
+    assert out["tool_calls"][0]["args"].get("warehouse_id") == "RYD1"  # applied to a tool that accepts it
+    msgs = " ".join(w["message"] for w in out["warnings"])
+    assert "item group filter (FASTENERS) does not apply" in msgs  # never silently dropped
+    denied = agent.chat(
+        principals["delta.planner"],
+        "Which items are below reorder level?",
+        ChatContext(filters=ContextFilters(warehouse_id="JED1")),  # outside the planner's scope
+    )
+    assert denied["kind"] == "unsupported"

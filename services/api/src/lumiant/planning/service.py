@@ -18,12 +18,16 @@ from lumiant.core.errors import AppError
 from lumiant.planning import scenario
 from lumiant.planning.bom import explode
 from lumiant.planning.commitment import analyse
+from lumiant.planning.duplicate_review import review as review_duplicate
+from lumiant.planning.duplicate_review import usage_of
 from lumiant.planning.duplicates import find_duplicates
 from lumiant.planning.loader import LoadedPlanning, load
 from lumiant.planning.model import SupplierPolicy
 from lumiant.planning.mrp import MrpResult, run_mrp
 from lumiant.planning.obsolescence import review
+from lumiant.planning.procurement_plan import balance, lead_times, purchase_plan
 from lumiant.planning.suppliers import compare_suppliers
+from lumiant.planning.trends import supplier_trends
 from lumiant.query.service import QueryService
 
 POLICIES: dict[str, SupplierPolicy] = {
@@ -211,7 +215,24 @@ class PlanningService:
         def run() -> dict[str, Any]:
             loaded = self._load(principal, None)
             found = find_duplicates(list(loaded.data.items.values()))  # pairwise text matching, ~0.3 s
-            return {**self._meta(loaded), "findings": jsonable(found)}
+            items = loaded.data.items
+            usage: dict[str, Any] = {}
+
+            def use(item_id: str) -> Any:
+                if item_id not in usage:
+                    usage[item_id] = usage_of(item_id, loaded.data, loaded.offers, loaded.last_issue)
+                return usage[item_id]
+
+            rows = [
+                {
+                    **jsonable(f),
+                    "review": jsonable(
+                        review_duplicate(f, items[f.item_a], items[f.item_b], use(f.item_a), use(f.item_b))
+                    ),
+                }
+                for f in found
+            ]
+            return {**self._meta(loaded), "findings": rows}
 
         out = cached(self.query, principal, "duplicates", date.today().isoformat(), run)
         self._record(principal, "duplicates", "item")
@@ -237,6 +258,78 @@ class PlanningService:
         )
         self._record(principal, "lifecycle", "item")
         return {**self._meta(loaded), "findings": jsonable(findings)}
+
+    def supplier_trends(self, principal: Principal, item_id: str, today: date | None = None) -> dict[str, Any]:
+        """Price and quality over time per supplier for one item, with fitted trendlines (needs cost access)."""
+        if not principal.has(Permission.COST_READ):
+            raise AppError(
+                "forbidden_field", "Supplier price trends need cost access, which your role does not have.", 403
+            )
+        loaded = self._load(principal, today)
+        report = supplier_trends(
+            item_id, prices=loaded.prices, deliveries=loaded.deliveries, suppliers=loaded.suppliers
+        )
+        if not report.suppliers:
+            raise AppError("not_found", f"No received purchases of {item_id} in your scope, so there is no trend.", 404)
+        self._record(principal, "supplier_trends", "purchase_record")
+        return {**self._meta(loaded), **jsonable(report)}
+
+    def purchase_plan(self, principal: Principal, today: date | None = None) -> dict[str, Any]:
+        """Raw materials and parts still to buy for open orders, each with the recommended supplier (cost access)."""
+        if not principal.has(Permission.COST_READ):
+            raise AppError("forbidden_field", "The purchase plan shows supplier prices, which need cost access.", 403)
+        loaded, result = self.mrp(principal, today)
+        lines = purchase_plan(
+            loaded.data,
+            result,
+            offers=loaded.offers,
+            suppliers=loaded.suppliers,
+            deliveries=loaded.deliveries,
+            prices=loaded.prices,
+            policy=POLICIES["balanced"],
+        )
+        totals: dict[str, Decimal] = {}
+        for ln in lines:
+            if ln.total_cost is not None and ln.currency:
+                totals[ln.currency] = totals.get(ln.currency, Decimal(0)) + ln.total_cost
+        self._record(principal, "purchase_plan", "supplier_item")
+        return {
+            **self._meta(loaded),
+            "lines": jsonable(lines),
+            "summary": {
+                "lines": len(lines),
+                "overdue": sum(1 for ln in lines if ln.release_overdue),
+                "without_supplier": sum(1 for ln in lines if ln.supplier_id is None),
+                "late_vs_need": sum(1 for ln in lines if ln.meets_need_date is False),
+                "totals": jsonable(totals),
+            },
+            "issues": jsonable([*loaded.issues, *result.issues]),
+        }
+
+    def lead_times(self, principal: Principal) -> dict[str, Any]:
+        """Planning lead time per item and warehouse next to supplier quotes, with gaps flagged (no prices)."""
+        loaded = self._load(principal, None)
+        rows = lead_times(loaded.data, loaded.offers, loaded.suppliers)
+        self._record(principal, "lead_times", "item")
+        return {
+            **self._meta(loaded),
+            "rows": jsonable(rows),
+            "summary": {
+                "items": len(rows),
+                "missing": sum(1 for r in rows if r.status == "missing"),
+                "check": sum(1 for r in rows if r.status == "check"),
+            },
+        }
+
+    def balance(self, principal: Principal, today: date | None = None) -> dict[str, Any]:
+        """Stock against safety stock, projected shortage and spare per warehouse, with transfer suggestions."""
+        loaded, result = self.mrp(principal, today)
+        rows, transfers = balance(loaded.data, result)
+        self._record(principal, "balance", "stock_balance")
+        counts: dict[str, int] = {}
+        for r in rows:
+            counts[r.status] = counts.get(r.status, 0) + 1
+        return {**self._meta(loaded), "rows": jsonable(rows), "transfers": jsonable(transfers), "summary": counts}
 
     def commitments(self, principal: Principal, today: date | None = None) -> dict[str, Any]:
         """Open order lines that are late or cannot be dated: the candidates for commitment protection."""

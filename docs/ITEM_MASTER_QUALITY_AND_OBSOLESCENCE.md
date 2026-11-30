@@ -15,6 +15,25 @@ Code: `planning/duplicates.py`, `planning/obsolescence.py`. API: `GET /api/plann
 
 Comparisons run within blocks (same part number, or same item group and first word) to stay near-linear. Each finding lists its reasons. **Nothing is merged, renamed or deleted**; BOM references stay intact (C-E).
 
+### Why a pair was flagged, and what to do (29 Nov 2026)
+
+Each finding now carries a `review` (`planning/duplicate_review.py`), shown on Item master › Duplicate items:
+
+- **Summary:** the verdict in plain English, plus which checks matched and which did not.
+- **Checks:** manufacturer part number, normalised description (with similarity), numbers in the description (sizes, ratings), technical attributes and unit of measure. Each is marked same, different or not recorded.
+- **Side by side:** both records field by field (code, description, manufacturer, part number, unit, group, stage, attributes).
+- **Usage of each code:** stock and warehouses, open supply, customer demand, BOMs using it, suppliers and last issue.
+- **Recommended action:**
+  - *Merge*: probable duplicate.
+  - *Review, then merge*: possible duplicate.
+  - *Correct master data*: same part number, conflicting attributes.
+  - *Check units*: same product in different units.
+  - *No merge*: different specification.
+- **Which code to keep:** the one other records depend on most (BOMs, then stock, then open orders, then recent use), with the reason. The steps name the stock to move, the open orders to switch and the BOMs to update.
+- **Urgency:** high when both codes hold stock or open orders, because the cost is being duplicated now.
+
+Nothing is merged, blocked or retired by the platform. Test: `test_duplicate_review_explains_the_match_and_the_action`.
+
 ## Lifecycle review
 
 | Verdict | Evidence required |

@@ -26,7 +26,7 @@ from lumiant.agent.providers import (
     ToolCall,
     build_provider,
 )
-from lumiant.agent.tools import TOOLS, NarrowArgs, ToolContext, ToolOutput, visible_warehouses
+from lumiant.agent.tools import TOOLS, ToolContext, ToolOutput, visible_warehouses
 from lumiant.auth.principal import Principal
 from lumiant.core.config import Settings
 from lumiant.core.errors import AppError
@@ -82,6 +82,14 @@ _FILTER_DIMENSION = {
     "item_group": "item_group",
     "stage": "stage",
     "stock_status": "stock_status",
+    "abc_class": "abc",
+}
+_FILTER_LABEL = {
+    "warehouse_id": "warehouse",
+    "item_group": "item group",
+    "stage": "stage",
+    "stock_status": "stock status",
+    "abc_class": "ABC class",
 }
 
 
@@ -187,20 +195,49 @@ class AgentService:
 
     @staticmethod
     def _narrow(calls: list[ToolCall], ctx: ToolContext) -> list[ToolCall]:
+        """Apply the user's filters (Analyst filter bar or page filters) to every tool that accepts them."""
         f = ctx.context.filters if ctx.context else None
         if f is None:
             return calls
         out = []
         for call in calls:
             tool = TOOLS.get(call.name)
-            if tool is not None and issubclass(tool.args, NarrowArgs):
+            if tool is not None:
+                fields = tool.args.model_fields
                 args = dict(call.args)
                 for key, dimension in _FILTER_DIMENSION.items():
                     value = getattr(f, key)
-                    if value and args.get(key) is None and args.get("dimension") != dimension:
+                    if value and key in fields and args.get(key) is None and args.get("dimension") != dimension:
                         args[key] = value
                 call = ToolCall(call.name, args)
             out.append(call)
+        return out
+
+    @staticmethod
+    def _unapplied_filters(calls: list[ToolCall], ctx: ToolContext) -> list[dict[str, str]]:
+        """Filters the user set that none of the answering tools could apply: said plainly, never silently dropped."""
+        f = ctx.context.filters if ctx.context else None
+        if f is None or not calls:
+            return []
+        out = []
+        for key, dimension in _FILTER_DIMENSION.items():
+            value = getattr(f, key)
+            if not value:
+                continue
+            applied = any(
+                (tool := TOOLS.get(c.name)) is not None
+                and (key in tool.args.model_fields or c.args.get("dimension") == dimension)
+                for c in calls
+            )
+            if not applied:
+                label = _FILTER_LABEL[key]
+                out.append(
+                    {
+                        "code": "filter_not_applied",
+                        "message": f"The {label} filter ({value}) does not apply to this analysis, so it covers every "
+                        f"{label} you can see.",
+                    }
+                )
         return out
 
     # ------------------------------------------------------------------------------------ the pass
@@ -430,6 +467,8 @@ class AgentService:
         elif decision.kind == "reply":
             follow = SUGGESTIONS[:4]
         warnings = _unique([w for o in outputs for w in o.warnings])
+        if outputs:
+            warnings += self._unapplied_filters(calls, ctx)
         if outputs:  # any figure shown carries the data's freshness (ISSUES #47), once per answer
             seen = {w["code"] for w in warnings}
             for w in meta_warnings(self.query.tenant_meta(principal.tenant_id)):

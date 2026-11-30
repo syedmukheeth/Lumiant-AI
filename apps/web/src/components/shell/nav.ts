@@ -10,6 +10,7 @@ import {
   MessageSquareText,
   ShieldAlert,
   ShieldCheck,
+  ShoppingCart,
   Truck,
   HeartHandshake,
 } from "lucide-react";
@@ -35,6 +36,7 @@ export const NAV: readonly NavItem[] = [
   { section: "costs", href: "/costs", label: "Costs", icon: Coins, key: "c", group: "Analyze" },
   { section: "assistant", href: "/assistant", label: "Assistant", icon: MessageSquareText, key: "a", group: "Analyze" },
   { section: "planning", href: "/planning", label: "Orders & materials", icon: Factory, key: "n", group: "Plan" },
+  { section: "procurement", href: "/purchase-plan", label: "Purchase plan", icon: ShoppingCart, key: "b", group: "Procure" },
   { section: "procurement", href: "/suppliers", label: "Supplier comparison", icon: Truck, key: "u", group: "Procure" },
   { section: "procurement", href: "/commitments", label: "Commitment protection", icon: HeartHandshake, key: "k", group: "Procure" },
   { section: "master_data", href: "/master-data", label: "Item master", icon: DatabaseZap, key: "m", group: "Govern" },

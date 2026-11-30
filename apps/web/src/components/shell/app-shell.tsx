@@ -269,7 +269,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="hidden h-20 items-center px-4 md:flex md:rail-collapsed:h-14 md:rail-collapsed:justify-center md:rail-collapsed:px-0">
             <Link href="/overview" prefetch aria-label="Lumiant home" className="flex items-center">
               <span className="md:rail-collapsed:hidden">
-                <BrandLogo width={150} plate />
+                <BrandLogo width={150} />
               </span>
               <span className="hidden md:rail-collapsed:block">
                 <BrandLogo height={17} />
@@ -357,7 +357,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex min-h-16 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6 lg:px-10 xl:flex-nowrap">
               <div className="flex min-w-0 shrink items-center gap-3">
                 <Link href="/overview" prefetch aria-label="Lumiant home" className="md:hidden">
-                  <BrandLogo height={26} plate />
+                  <BrandLogo height={26} />
                 </Link>
                 <span className="min-w-0 truncate text-sm font-semibold text-ink">{user?.tenant.display_name ?? " "}</span>
                 {meta.data && (

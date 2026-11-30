@@ -879,6 +879,32 @@ class RuleBasedProvider:
 
                 args["need_date"] = (_date.today() + timedelta(days=days)).isoformat()
             return Decision("tools", [ToolCall("supplier_comparison", args)])
+        if has("customer_order_line") and _has(
+            q,
+            r"lead ?times?|how long (does it take|to (make|produce|buy|get))|delivery times?",
+        ):
+            item_m = re.search(r"\b([A-Z]{2,}[A-Z0-9]*(?:-[A-Z0-9]+)+)\b", question.upper())
+            return Decision("tools", [ToolCall("lead_time_review", {"item_id": item_m.group(1)} if item_m else {})])
+        if has("customer_order_line") and _has(
+            q,
+            r"rebalanc|balance (our |the )?(inventory|stock)|move stock|transfer (stock|between)|stock in the wrong|"
+            r"instead of buying|right (place|warehouse)|balanced inventory|run out of (stock|inventory)",
+        ):
+            return Decision("tools", [ToolCall("inventory_balance")])
+        if (
+            has("customer_order_line")
+            and has("supplier_item")
+            and _has(
+                q,
+                r"purchase (list|plan)|what (should|do|must) (i|we) (buy|purchase|order) (and )?from whom|buying list|"
+                r"who (should|do) we (buy|order) (each|the|them)|remaining raw materials?|materials? (to|we must) (buy|purchase)",
+            )
+        ):
+            if not ctx.principal.has(Permission.COST_READ):
+                return Decision(
+                    "unsupported", message="The purchase plan shows supplier prices, which need cost access."
+                )
+            return Decision("tools", [ToolCall("purchase_plan")])
         if has("customer_order_line"):
             order_line = re.search(r"\b([A-Z]{1,5}-\d{3,})\b", question.upper())
             if _has(

@@ -7,6 +7,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import { AnswerBody, BlockView, Trace } from "@/components/analyst/answer-view";
+import { AnalystFilterBar, FilterChips } from "@/components/analyst/filter-bar";
 import {
   ask,
   clearConversation,
@@ -69,6 +70,7 @@ function TurnView({ turn, pinned }: { turn: Turn; pinned: boolean }) {
             ))}
           </div>
         )}
+        {turn.filters && <FilterChips filters={turn.filters} testId="turn-filters" />}
       </div>
       <div className="rounded-panel border border-line bg-surface-2/50 p-3.5">
         <Trace steps={turn.steps} running={running} />
@@ -245,6 +247,8 @@ export function AnalystDock({ canCost }: { canCost: boolean }) {
               </button>
             </div>
           )}
+
+          <AnalystFilterBar compact />
 
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
             {showBoard ? (

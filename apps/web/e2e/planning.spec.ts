@@ -83,6 +83,16 @@ test("supplier comparison ranks by policy and lists ineligible suppliers with re
   await expect(table).toContainText("ISO 9001 expired");
   await expect(table).toContainText("supplier is not approved");
 
+  // Supplier trends: every supplier on one scale with fitted trendlines, plus a table view.
+  const trends = page.getByTestId("supplier-trends");
+  await expect(trends.getByTestId("trend-chart-price")).toBeVisible();
+  await expect(trends.getByTestId("trend-chart-rejection")).toBeVisible();
+  await expect(trends.getByTestId("trend-findings")).toContainText("Alpha Foundry");
+  await expect(trends.getByTestId("trend-SUP-OMEGA")).toContainText("not enough history");
+  await page.getByRole("button", { name: "Show table" }).click();
+  await expect(trends.locator("table")).toContainText("Beta Castings");
+  await page.getByRole("button", { name: "Show charts" }).click();
+
   await page.getByLabel("Ranking policy").selectOption("lowest_cost");
   await page.getByRole("button", { name: "Compare" }).click();
   await expect(page.getByTestId("supplier-recommendation")).toContainText("Alpha Foundry");
@@ -114,10 +124,56 @@ test("commitment protection lists at-risk orders and compares sourcing options o
 test("item master shows duplicate codes and keeps a critical spare", async ({ page }) => {
   await signIn(page, "delta.admin");
   await go(page, "Item master", "/master-data");
-  await expect(page.getByTestId("dup-RM-BOLT-M10-RM-BOLT-M10B")).toContainText("Possible duplicate");
+  const dup = page.getByTestId("dup-RM-BOLT-M10-RM-BOLT-M10B");
+  await expect(dup).toContainText("Possible duplicate");
+  // Why the pair was classified, and what to do about it.
+  await expect(dup.getByTestId("dup-why")).toContainText("classified as a possible duplicate");
+  await expect(dup.getByRole("list", { name: "Checks made" })).toContainText("Unit of measure");
+  await expect(dup.getByTestId("dup-action")).toContainText("Recommended action");
+  await expect(dup.getByTestId("dup-action")).toContainText("Confirm with engineering");
+  await dup.getByRole("button", { name: /side by side/ }).click();
+  await expect(dup.getByTestId("dup-usage-RM-BOLT-M10")).toBeVisible();
+  await expect(dup.getByTestId("dup-usage-RM-BOLT-M10B")).toBeVisible();
+
   await page.getByRole("tab", { name: "Lifecycle review" }).click();
   await expect(page.getByTestId("life-SP-BEARING-7310")).toContainText(/critical keep/i);
   await expect(page.getByTestId("life-SP-GASKET-OLD")).toContainText(/obsolete candidate/i);
+
+  await page.getByRole("tab", { name: "Lead times" }).click();
+  const lead = page.getByTestId("lead-times");
+  await expect(lead).toContainText("RM-COPPER");
+  await expect(lead).toContainText("not maintained");
+});
+
+test("purchase plan lists what to buy with a supplier, and the balance view suggests transfers", async ({ page }) => {
+  await signIn(page, "delta.admin");
+  await go(page, "Purchase plan", "/purchase-plan");
+  const plan = page.getByTestId("purchase-plan");
+  await expect(plan).toContainText("RM-IMPELLER");
+  await expect(plan).toContainText("Beta Castings");
+  await expect(plan).toContainText("No eligible supplier"); // copper and the bought-in valves at Jeddah
+  await expect(page.getByText("no purchase order is created")).toBeVisible();
+
+  await go(page, "Orders & materials", "/planning");
+  await page.getByRole("tab", { name: "Inventory balance" }).click();
+  await expect(page.getByTestId("balance-table")).toContainText("FG-VALVE-50");
+  await expect(page.getByTestId("balance-transfers")).toContainText("DMM1");
+});
+
+test("analyst filters narrow the answer and tables can be searched and sorted", async ({ page }) => {
+  await signIn(page, "alpha.admin");
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Assistant" }).click();
+  const filters = page.getByTestId("analyst-filters");
+  await filters.getByLabel("Filter answers by warehouse").selectOption({ index: 1 });
+  const wh = await filters.getByLabel("Filter answers by warehouse").inputValue();
+  await page.getByLabel("Ask a question").fill("Which items are below reorder level?");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await expect(page.getByTestId("assistant-answer").first()).toBeVisible();
+  await expect(page.getByTestId("turn-filters").first()).toContainText(`Warehouse: ${wh}`);
+  const table = page.getByTestId("answer-table").first();
+  await expect(table.getByRole("button", { name: "CSV" })).toBeVisible();
+  await table.getByPlaceholder("Search rows").fill("zz-no-such-item");
+  await expect(table).toContainText("No rows match");
 });
 
 test("a planner without cost access gets planning but no supplier prices", async ({ page }) => {
