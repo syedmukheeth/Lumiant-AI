@@ -26,6 +26,7 @@ from lumiant.planning.model import SupplierPolicy
 from lumiant.planning.mrp import MrpResult, run_mrp
 from lumiant.planning.obsolescence import review
 from lumiant.planning.procurement_plan import balance, lead_times, purchase_plan
+from lumiant.planning.stock_position import stock_positions
 from lumiant.planning.suppliers import compare_suppliers
 from lumiant.planning.trends import supplier_trends
 from lumiant.query.service import QueryService
@@ -273,6 +274,47 @@ class PlanningService:
             raise AppError("not_found", f"No received purchases of {item_id} in your scope, so there is no trend.", 404)
         self._record(principal, "supplier_trends", "purchase_record")
         return {**self._meta(loaded), **jsonable(report)}
+
+    def stock_position(
+        self,
+        principal: Principal,
+        *,
+        item_id: str | None = None,
+        warehouse_id: str | None = None,
+        today: date | None = None,
+    ) -> dict[str, Any]:
+        """Physical, usable, allocated, free and available-to-promise stock per item and warehouse (no prices)."""
+        loaded = self._load(principal, today)
+        rows = stock_positions(
+            loaded.data,
+            commitments=loaded.commitments,
+            production_orders=loaded.production_orders,
+            components=loaded.production_components,
+            item_id=item_id,
+            warehouse_id=warehouse_id,
+        )
+        if item_id and not rows:
+            raise AppError(
+                "no_matching_records",
+                f"No stock, commitments or orders for {item_id} in the warehouses you can see.",
+                404,
+            )
+        meta = self.query.tenant_meta(principal.tenant_id)
+        self._record(principal, "stock_position", "stock_balance")
+        return {
+            **self._meta(loaded),
+            "rows": jsonable(rows),
+            "reservations_provided": loaded.commitments is not None,
+            "production_orders_provided": loaded.production_orders is not None,
+            "data_as_of": meta.data_as_of.isoformat() if meta.data_as_of else None,
+            "data_stale": meta.stale,
+            "summary": {
+                "positions": len(rows),
+                "with_allocations": sum(1 for r in rows if r.allocated),
+                "over_allocated": sum(1 for r in rows if r.over_allocated > 0),
+                "free_unknown": sum(1 for r in rows if r.free is None),
+            },
+        }
 
     def purchase_plan(self, principal: Principal, today: date | None = None) -> dict[str, Any]:
         """Raw materials and parts still to buy for open orders, each with the recommended supplier (cost access)."""

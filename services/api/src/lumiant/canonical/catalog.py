@@ -472,6 +472,66 @@ CATALOG: dict[str, DatasetDef] = {
             "warehouse": JoinDef("warehouse", "warehouse", (("warehouse_id", "warehouse_id"),)),
         },
     ),
+    # Commitments (docs/INVENTORY_ALLOCATION_AND_FREE_STOCK.md): each open reservation holds a quantity of usable
+    # stock for exactly one purpose, so allocated = the sum of open reservations, counted once.
+    "stock_reservation": DatasetDef(
+        "stock_reservation",
+        "Open stock reservations / allocations: usable stock held for a customer order, production order or other "
+        "purpose (SAP RESB, Odoo stock.move reservations, Oracle reservations).",
+        _fields(
+            FieldDef("reservation_id", S, KEY, "Reservation", required=True),
+            FieldDef("item_id", S, KEY, "Item", required=True),
+            _warehouse_id(),
+            FieldDef("quantity", D, MEA, "Reserved quantity still open", unit_field="uom", required=True),
+            FieldDef("uom", S, DIM, "Unit of measure of the quantity", required=True),
+            FieldDef("reservation_type", S, DIM, "customer_order, production_order, transfer or other", required=True),
+            FieldDef("reference_id", S, DIM, "Customer order or production order the stock is held for"),
+            FieldDef("reference_line", S, DIM, "Order line or component line"),
+            FieldDef("required_date", DT, DAT, "Date the reserved stock is needed"),
+            FieldDef("status", S, DIM, "OPEN or CLOSED; closed reservations hold nothing"),
+        ),
+        {
+            "item": JoinDef("item", "item", (("item_id", "item_id"),)),
+            "warehouse": JoinDef("warehouse", "warehouse", (("warehouse_id", "warehouse_id"),)),
+        },
+    ),
+    "production_order": DatasetDef(
+        "production_order",
+        "Production (manufacturing / work) orders and their output (SAP AFKO/AFPO, Odoo mrp.production).",
+        _fields(
+            FieldDef("production_order_id", S, KEY, "Production order", required=True),
+            FieldDef("item_id", S, KEY, "Item produced", required=True),
+            _warehouse_id("Producing plant / warehouse"),
+            FieldDef("planned_quantity", D, MEA, "Planned output quantity", unit_field="uom", required=True),
+            FieldDef("completed_quantity", D, MEA, "Output already received into stock", unit_field="uom"),
+            FieldDef("uom", S, DIM, "Unit of measure", required=True),
+            FieldDef("status", S, DIM, "PLANNED, RELEASED, IN_PROGRESS, COMPLETED, CLOSED or CANCELLED", required=True),
+            FieldDef("start_date", DT, DAT, "Planned start"),
+            FieldDef("due_date", DT, DAT, "Planned completion", required=True),
+            FieldDef("customer_order_id", S, DIM, "Customer order this production serves (make-to-order)"),
+            FieldDef("customer_order_line", S, DIM, "Customer order line"),
+        ),
+        {
+            "item": JoinDef("item", "item", (("item_id", "item_id"),)),
+            "warehouse": JoinDef("warehouse", "warehouse", (("warehouse_id", "warehouse_id"),)),
+        },
+    ),
+    "production_component": DatasetDef(
+        "production_component",
+        "Component requirements of production orders: what each order consumes and has already issued.",
+        _fields(
+            FieldDef("production_order_id", S, KEY, "Production order", required=True),
+            FieldDef("component_id", S, KEY, "Component item", required=True),
+            _warehouse_id("Warehouse the component is issued from"),
+            FieldDef("required_quantity", D, MEA, "Total quantity required", unit_field="uom", required=True),
+            FieldDef("issued_quantity", D, MEA, "Quantity already issued (consumed)", unit_field="uom"),
+            FieldDef("uom", S, DIM, "Unit of measure", required=True),
+        ),
+        {
+            "item": JoinDef("item", "item", (("component_id", "item_id"),)),
+            "warehouse": JoinDef("warehouse", "warehouse", (("warehouse_id", "warehouse_id"),)),
+        },
+    ),
     "department": DatasetDef(
         "department",
         "Departments that own warehouses.",

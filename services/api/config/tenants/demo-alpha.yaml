@@ -18,6 +18,7 @@ policies:
   default_rows: 100
   query_timeout_s: 15
   stale_after_hours: 36
+  reorder_near_pct: 20  # 'nearing reorder' = within 20% above the reorder level
 
 departments:
   - {id: NORTH, name: "North Plant Operations"}

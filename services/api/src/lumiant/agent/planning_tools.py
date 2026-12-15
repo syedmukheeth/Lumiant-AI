@@ -519,6 +519,174 @@ def inventory_balance(ctx: ToolContext, a: NoArgs) -> ToolOutput:
     )
 
 
+class FreeStockArgs(_Args):
+    item_id: str | None = Field(default=None, min_length=1, max_length=64, description="Item; omit for all items")
+    warehouse_id: str | None = Field(default=None, min_length=1, max_length=64, description="Only this warehouse")
+    quantity: Decimal | None = Field(
+        default=None, gt=0, le=Decimal("1e9"), description="Quantity of a new order, to say when it can be promised"
+    )
+
+
+def _q(v: Any) -> str:
+    if v is None:
+        return "unknown"
+    return f"{Decimal(str(v)).normalize():f}"
+
+
+def free_stock(ctx: ToolContext, a: FreeStockArgs) -> ToolOutput:
+    svc = _svc(ctx)
+    out = svc.stock_position(ctx.principal, item_id=a.item_id, warehouse_id=a.warehouse_id)
+    rows = out["rows"]
+    asof = f" Data as of {out['data_as_of'][:10]}." if out.get("data_as_of") else ""
+    stale = (
+        " This data is older than the freshness limit: it may not reflect recent transactions."
+        if out.get("data_stale")
+        else ""
+    )
+    failure = None
+    if a.item_id:
+        parts = []
+        for r in rows:
+            u = r["uom"]
+            held = []
+            if r["allocated"] is not None:
+                if r["reserved_customer"] and r["reserved_customer"] != "0":
+                    refs = ", ".join(
+                        sorted({c["reference_id"] for c in r["reservations"] if c["kind"] == "customer_order"})
+                    )
+                    held.append(f"{_q(r['reserved_customer'])} for customer orders ({refs})")
+                if r["reserved_production"] and r["reserved_production"] != "0":
+                    refs = ", ".join(
+                        sorted({c["reference_id"] for c in r["reservations"] if c["kind"] == "production_order"})
+                    )
+                    held.append(f"{_q(r['reserved_production'])} for production ({refs})")
+                if r["reserved_other"] and r["reserved_other"] != "0":
+                    held.append(f"{_q(r['reserved_other'])} for other purposes")
+            not_usable = ", ".join(f"{_q(v)} {k.replace('_', ' ')}" for k, v in sorted(r["not_usable"].items()))
+            s = f"{r['item_id']} at {r['warehouse_id']}: physical {_q(r['physical'])} {u}, usable {_q(r['usable'])}" + (
+                f" ({not_usable} not usable)" if not_usable else ""
+            )
+            if r["allocated"] is None:
+                s += "; allocated and free stock cannot be calculated (no reservation data from the source)"
+                failure = "missing_source_data"
+            else:
+                s += f", allocated {_q(r['allocated'])}" + (f" ({'; '.join(held)})" if held else "")
+                s += f", free {_q(r['free'])} {u}"
+                if r["over_allocated"] and r["over_allocated"] != "0":
+                    s += f" (over-allocated by {_q(r['over_allocated'])})"
+                if r["atp_now"] is not None and r["atp_now"] != r["free"]:
+                    s += (
+                        f". Available for new orders now: {_q(max(Decimal(r['atp_now']), Decimal(0)))} {u}, after "
+                        "unreserved demand and incoming supply"
+                    )
+                incoming = Decimal(r["incoming_purchase"]) + Decimal(r["incoming_production"])
+                if incoming:
+                    s += f"; {_q(incoming)} incoming"
+            parts.append(s + ".")
+        answer = " ".join(parts) if parts else f"No stock or commitments for {a.item_id}."
+        if a.quantity and rows:
+            able: list[tuple[str, Any]] = []
+            unable: list[tuple[str, Any]] = []
+            for r in rows:
+                steps = r["atp_timeline"]
+                when = (
+                    next(
+                        (
+                            s["day"]
+                            for k, s in enumerate(steps)
+                            if min(Decimal(x["cumulative"]) for x in steps[k:]) >= a.quantity
+                        ),
+                        None,
+                    )
+                    if steps
+                    else None
+                )
+                (able if when else unable).append((r["warehouse_id"], when))
+            if able:
+                answer += (
+                    f" A new order for {_q(a.quantity)} can be promised without touching existing commitments "
+                    + (", ".join(f"from {w} on {d}" for w, d in able))
+                    + "."
+                )
+            if unable:
+                answer += (
+                    f" From {', '.join(w for w, _ in unable)} it cannot be covered by stock and planned supply on "
+                    "record without breaking an existing commitment."
+                )
+    else:
+        s = out["summary"]
+        if not out["reservations_provided"]:
+            failure = "missing_source_data"
+            answer = (
+                f"{s['positions']} item–warehouse positions found. Physical and usable stock are shown, but reservation "
+                "data is not provided by the source, so allocated and free stock cannot be calculated."
+            )
+        else:
+            answer = (
+                f"{s['positions']} item–warehouse positions; {s['with_allocations']} have stock allocated to orders"
+                + (f", and {s['over_allocated']} are over-allocated" if s["over_allocated"] else "")
+                + ". Free stock is per item and unit, so it is listed by item rather than added up; name an item "
+                "for its full breakdown."
+            )
+    answer += asof + stale
+    cols = [
+        ("item_id", "Item", "text"),
+        ("warehouse_id", "Warehouse", "text"),
+        ("physical", "Physical", "qty"),
+        ("usable", "Usable", "qty"),
+        ("allocated", "Allocated", "qty"),
+        ("free", "Free", "qty"),
+        ("incoming", "Incoming", "qty"),
+        ("atp", "Available for new orders", "qty"),
+    ]
+    table = [
+        {
+            **r,
+            "incoming": str(Decimal(r["incoming_purchase"]) + Decimal(r["incoming_production"])),
+            "atp": None if r["atp_now"] is None else str(max(Decimal(r["atp_now"]), Decimal(0))),
+        }
+        for r in rows
+    ]
+    blocks = [_table("Stock position", cols, table)]
+    uses = [{**u, "item_id": r["item_id"], "uom": r["uom"]} for r in rows for u in r["production_use"]]
+    if uses:
+        blocks.append(
+            _table(
+                "Production orders using this stock",
+                [
+                    ("production_order", "Production order", "text"),
+                    ("item_id", "Component", "text"),
+                    ("status", "Status", "text"),
+                    ("remaining", "Still to issue", "qty"),
+                    ("reserved", "Reserved", "qty"),
+                    ("unreserved", "Not yet reserved", "qty"),
+                    ("due", "Due", "date"),
+                ],
+                uses,
+            )
+        )
+    gaps = sorted({g for r in rows for g in r["gaps"]})
+    warnings = [{"code": "missing_source_data", "message": g} for g in gaps]
+    out = {
+        **out,
+        "failure_type": failure,
+        "summary": {
+            **out["summary"],
+            "rows": len(rows),
+        },
+    }
+    return ToolOutput(
+        "free_stock",
+        "Stock position",
+        answer,
+        blocks,
+        None,
+        [*warnings, {"code": "definitions", "message": "Free = usable minus open reservations (each counted once)."}],
+        ["Which production orders are using this material?", "What do I need to purchase?"],
+        out,
+    )
+
+
 PLANNING_TOOLS = (
     ToolDef(
         "order_fulfilment",
@@ -554,6 +722,15 @@ PLANNING_TOOLS = (
         CommitmentArgs,
         (Permission.INVENTORY_READ, Permission.COST_READ),
         customer_commitment,
+    ),
+    ToolDef(
+        "free_stock",
+        "Stock position for an item: physical, usable, allocated/reserved (customer and production orders), free and "
+        "available-to-promise stock, incoming supply and the production orders using it. Use for free, allocated, "
+        "committed, reserved or 'available for new orders' questions.",
+        FreeStockArgs,
+        (Permission.INVENTORY_READ,),
+        free_stock,
     ),
     ToolDef(
         "purchase_plan",

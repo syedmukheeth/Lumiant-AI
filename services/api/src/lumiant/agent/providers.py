@@ -325,6 +325,24 @@ class _Named:
         return " and ".join(f"{_DIM_LABEL[k]} {', '.join(v)}" for k, v in self.values.items())
 
 
+# Free / allocated / committed stock and production-order use of a material (Phase 1, free_stock tool).
+_FREE_STOCK = (
+    r"free (stock|inventory|quantity|qty)|free for (new )?orders?|uncommitted|unallocated|unreserved|"
+    r"available[- ]to[- ]promise|\batp\b|(remain(s|ing)?|left|available|free) for new (orders?|production|customers?)|"
+    r"(stock|inventory|quantity|how much)\b[^?]{0,40}\b(already )?(allocated|reserved|committed)\b|"
+    r"(allocated|reserved|committed) (stock|inventory|quantity)|stock (position|breakdown)|"
+    r"without (affecting|touching|breaking) (existing |current )?(commitments|orders|reservations)|"
+    r"when (will|can|does) (the )?(stock|it|item|material)[^?]{0,30}(become )?available"
+)
+_PROD_USE = r"production orders? (are |is )?(using|consuming|need(ing)?|requir(e|ing))|which production orders?|work orders? (using|consuming)"
+
+# "Nearing / approaching / close to" a reorder level is a different question from "below" it (TEST_RUNS S13).
+_NEAR = (
+    r"\b(near(ing|ly)?|close to|closing in|approach(ing)?|about to (hit|reach|go below|drop below)|almost (at|below|hit)|"
+    r"getting (close|near|low)|soon (hit|reach|need)|will soon)\b|within \d+(\.\d+)? ?(%|percent)"
+)
+_PCT = re.compile(r"within (\d+(?:\.\d+)?) ?(?:%|percent)", re.IGNORECASE)
+
 _QTY = re.compile(r"(?<![\w-])(\d+(?:\.\d+)?)\s*(units?|pcs|pieces|ea|kg|m|l|tons?)?(?![\w-])", re.IGNORECASE)
 
 _NOT_ITEM_WORDS = frozenset(
@@ -837,6 +855,28 @@ class RuleBasedProvider:
             return Decision(
                 "tools", [ToolCall("bom_explosion", {"item_id": str(item["item_id"]), "quantity": str(bom_qty)})]
             )
+        if _has(q, _FREE_STOCK) or _has(q, _PROD_USE):
+            item_m = re.search(r"\b([A-Z]{2,}[A-Z0-9]*(?:-[A-Z0-9]+)+|\d{6,})\b", question.upper())
+            fs_args: dict[str, Any] = {}
+            if item_m:
+                item, ask = self._item(item_m.group(1), ctx)
+                if ask:
+                    return ask
+                assert item is not None
+                fs_args["item_id"] = str(item["item_id"])
+                qty = _quantity_in(question, str(item["item_id"]))
+                if qty is not None and _has(q, r"new order|promise|deliver|need"):
+                    fs_args["quantity"] = str(qty)
+            elif _has(q, _PROD_USE) or _has(q, r"when (will|can|does)|new order of"):
+                return Decision(
+                    "clarify",
+                    message="Which item should I check? For example 'which production orders are using RM-CASING' or "
+                    "'how much free stock of FG-VALVE-50'.",
+                )
+            wh = self._warehouses(q, ctx)
+            if len(wh) == 1:
+                fs_args["warehouse_id"] = wh[0]
+            return Decision("tools", [ToolCall("free_stock", fs_args)])
         order_m = _ORDER_ID.search(question.upper())
         order = order_m.group(1) if order_m else None
         if has("customer_order_line") and has("supplier_item") and _commitment_intent(q, order):
@@ -1001,7 +1041,24 @@ class RuleBasedProvider:
         # Excess first: "above the reordering rule maximum" names a reorder rule but asks about excess.
         if _has(q, r"excess|overstock|over-stock|above (the )?max|get rid of|clear out|too much stock"):
             return Decision("tools", [ToolCall("excess_stock", wh_arg)])
-        if _has(q, r"reorder|low stock|running low|below (the )?min"):
+        if _has(q, r"reorder|re-order|low stock|running low|below (the )?min") and _has(q, _NEAR):
+            pct_m = _PCT.search(q)
+            args_n: dict[str, Any] = dict(wh_arg)
+            if pct_m:
+                args_n["within_pct"] = pct_m.group(1)
+            elif ctx.query.tenants.get(ctx.principal.tenant_id).policies.reorder_near_pct is None:
+                return Decision(
+                    "clarify",
+                    message="How close to the reorder level counts as 'nearing'? Your organisation has no rule "
+                    "set, so choose one (or ask, for example, 'within 15% of the reorder level').",
+                    choices=[
+                        {"label": "Items within 10% above their reorder level"},
+                        {"label": "Items within 20% above their reorder level"},
+                        {"label": "Items already below their reorder level"},
+                    ],
+                )
+            return Decision("tools", [ToolCall("near_reorder", args_n)])
+        if _has(q, r"reorder|re-order|low stock|running low|below (the )?min"):
             return Decision("tools", [ToolCall("below_reorder", wh_arg)])
         if _has(
             q,

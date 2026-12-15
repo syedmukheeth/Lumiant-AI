@@ -578,6 +578,78 @@ def build(as_of: date) -> SyntheticDataset:
         mv("MV-12", "ISSUE", "RM-COPPER", "-12", -25, uom="KG"),
     ]
 
+    # Commitments (Phase 1, docs/INVENTORY_ALLOCATION_AND_FREE_STOCK.md). PRD-5001 makes 30 valves for SO-1003;
+    # 20 are done, so 10 more are coming (Riyadh still has to plan 10 more valves: plant-level make). Its remaining
+    # components are reserved, the seal only partly (4 seals are still unreserved production demand). 30 finished
+    # valves at Riyadh are reserved for SO-1003 itself. Each reservation holds stock for one purpose: nothing is
+    # counted twice.
+    production_orders = [
+        {
+            "production_order_id": "PRD-5001",
+            "item_id": "FG-VALVE-50",
+            "warehouse_id": "RYD1",
+            "planned_quantity": D("30"),
+            "completed_quantity": D("20"),
+            "uom": "EA",
+            "status": "RELEASED",
+            "start_date": day(-3),
+            "due_date": day(5),
+            "customer_order_id": "SO-1003",
+            "customer_order_line": "10",
+        },
+        {
+            "production_order_id": "PRD-5002",
+            "item_id": "FG-PUMP-100",
+            "warehouse_id": "RYD1",
+            "planned_quantity": D("5"),
+            "completed_quantity": D("0"),
+            "uom": "EA",
+            "status": "PLANNED",  # not released: no components reserved, no firm supply yet
+            "start_date": day(70),
+            "due_date": day(80),
+            "customer_order_id": "SO-1006",
+            "customer_order_line": "10",
+        },
+    ]
+
+    def pc(order: str, comp: str, req: str, issued: str) -> Record:
+        return {
+            "production_order_id": order,
+            "component_id": comp,
+            "warehouse_id": "RYD1",
+            "required_quantity": D(req),
+            "issued_quantity": D(issued),
+            "uom": "EA",
+        }
+
+    production_components = [
+        pc("PRD-5001", "RM-CASING", "30", "20"),
+        pc("PRD-5001", "RM-SEAL", "30", "20"),
+        pc("PRD-5001", "RM-BOLT-M10B", "120", "80"),
+    ]
+
+    def res(rid: str, item_id: str, qty: str, kind: str, ref: str, line: str, need: int) -> Record:
+        return {
+            "reservation_id": rid,
+            "item_id": item_id,
+            "warehouse_id": "RYD1",
+            "quantity": D(qty),
+            "uom": "EA",
+            "reservation_type": kind,
+            "reference_id": ref,
+            "reference_line": line,
+            "required_date": day(need),
+            "status": "OPEN",
+        }
+
+    reservations = [
+        res("RES-9001", "FG-VALVE-50", "30", "customer_order", "SO-1003", "10", 14),
+        res("RES-9002", "RM-CASING", "10", "production_order", "PRD-5001", "RM-CASING", 0),
+        res("RES-9003", "RM-SEAL", "6", "production_order", "PRD-5001", "RM-SEAL", 0),
+        res("RES-9004", "RM-BOLT-M10B", "40", "production_order", "PRD-5001", "RM-BOLT-M10B", 0),
+        {**res("RES-8999", "RM-SHAFT", "6", "other", "MAINT-77", "", -20), "status": "CLOSED"},  # holds nothing
+    ]
+
     tables: dict[str, list[Record]] = {
         "department": departments,
         "warehouse": warehouses,
@@ -594,6 +666,9 @@ def build(as_of: date) -> SyntheticDataset:
         "item_alternate": alternates,
         "supplier_item": supplier_items,
         "customer_order_line": orders,
+        "stock_reservation": reservations,
+        "production_order": production_orders,
+        "production_component": production_components,
     }
     scenarios = {
         "competing_orders_short_component": [["FG-PUMP-100", "RM-IMPELLER"]],
@@ -605,5 +680,9 @@ def build(as_of: date) -> SyntheticDataset:
         "duplicate_items": [["RM-BOLT-M10", "RM-BOLT-M10B"]],
         "critical_spare_vs_dormant": [["SP-BEARING-7310", "SP-GASKET-OLD"]],
         "missing_lead_time": [["RM-COPPER"]],
+        "allocations_and_production": [
+            ["FG-VALVE-50", "PRD-5001", "SO-1003"],
+            ["RM-CASING", "RM-SEAL", "RM-BOLT-M10B"],
+        ],
     }
     return SyntheticDataset(TENANT, 0, as_of, tables, scenarios)

@@ -31,11 +31,18 @@ from lumiant.planning.model import (
     PlanningData,
     PlanningPolicy,
     PriceRecord,
+    Reservation,
     Severity,
     StockLine,
     Supplier,
     SupplierOffer,
     Supply,
+)
+from lumiant.planning.stock_position import (
+    OPEN_ORDER_STATUSES,
+    Commitment,
+    ProductionComponent,
+    ProductionOrder,
 )
 from lumiant.query.plan import QueryPlan
 from lumiant.query.service import QueryService
@@ -56,6 +63,10 @@ class LoadedPlanning:
     available: dict[str, int] = field(default_factory=dict)  # scenario data keys → record counts
     issues: list[Issue] = field(default_factory=list)
     can_see_cost: bool = False
+    # Phase 1 commitments: None = the source does not provide them (a gap), [] = provided and empty.
+    commitments: list[Commitment] | None = None
+    production_orders: list[ProductionOrder] | None = None
+    production_components: list[ProductionComponent] | None = None
 
 
 def _dec(v: Any) -> Decimal | None:
@@ -506,8 +517,114 @@ def load(query: QueryService, principal: Principal, today: date) -> LoadedPlanni
             if seen is None or row["posting_date"] > seen:
                 last_issue[iid] = row["posting_date"]
 
+    # ---------------------------------------------------------------- commitments and production orders
+    commitments: list[Commitment] | None = None
+    if r.mapped("stock_reservation"):
+        commitments = []
+        for row in r.rows(
+            "stock_reservation",
+            [
+                "reservation_id",
+                "item_id",
+                "warehouse_id",
+                "quantity",
+                "uom",
+                "reservation_type",
+                "reference_id",
+                "reference_line",
+                "required_date",
+                "status",
+            ],
+        ):
+            if str(row.get("status") or "OPEN").upper() in CLOSED:
+                continue
+            commitments.append(
+                Commitment(
+                    str(row["reservation_id"]),
+                    str(row["item_id"]),
+                    str(row["warehouse_id"]),
+                    _dec(row.get("quantity")) or ZERO,
+                    str(row.get("uom") or ""),
+                    str(row.get("reservation_type") or "other").lower(),
+                    str(row.get("reference_id") or ""),
+                    str(row.get("reference_line") or ""),
+                    row.get("required_date"),
+                )
+            )
+    production_orders: list[ProductionOrder] | None = None
+    production_components: list[ProductionComponent] | None = None
+    if r.mapped("production_order"):
+        production_orders = []
+        for row in r.rows(
+            "production_order",
+            [
+                "production_order_id",
+                "item_id",
+                "warehouse_id",
+                "planned_quantity",
+                "completed_quantity",
+                "uom",
+                "status",
+                "start_date",
+                "due_date",
+                "customer_order_id",
+                "customer_order_line",
+            ],
+        ):
+            po_ = ProductionOrder(
+                str(row["production_order_id"]),
+                str(row["item_id"]),
+                str(row["warehouse_id"]),
+                _dec(row.get("planned_quantity")) or ZERO,
+                _dec(row.get("completed_quantity")) or ZERO,
+                str(row.get("uom") or ""),
+                str(row.get("status") or "PLANNED").upper(),
+                row.get("due_date"),
+                row.get("start_date"),
+                str(row.get("customer_order_id") or ""),
+                str(row.get("customer_order_line") or ""),
+            )
+            production_orders.append(po_)
+            # A released order's remaining output is firm supply (planned orders are not: nothing is committed yet).
+            if po_.status in OPEN_ORDER_STATUSES and po_.remaining > 0 and po_.due is not None:
+                supply.append(
+                    Supply(po_.order_id, po_.item_id, po_.warehouse_id, po_.remaining, po_.due, po_.uom, "production")
+                )
+        production_components = []
+        if r.mapped("production_component"):
+            for row in r.rows(
+                "production_component",
+                ["production_order_id", "component_id", "warehouse_id", "required_quantity", "issued_quantity", "uom"],
+            ):
+                production_components.append(
+                    ProductionComponent(
+                        str(row["production_order_id"]),
+                        str(row["component_id"]),
+                        str(row["warehouse_id"]),
+                        _dec(row.get("required_quantity")) or ZERO,
+                        _dec(row.get("issued_quantity")) or ZERO,
+                        str(row.get("uom") or ""),
+                    )
+                )
+    # MRP: stock held for production orders, transfers or other purposes is not usable for the planned demand.
+    # Customer-order reservations are NOT deducted: their order is already in the demand (deducting both would count
+    # the same requirement twice).
+    planning_reservations = tuple(
+        Reservation(c.item_id, c.warehouse_id, c.quantity, c.reservation_id)
+        for c in commitments or []
+        if c.kind != "customer_order"
+    )
+
     data = PlanningData(
-        today, items, tuple(boms), tuple(alternates), tuple(stock), (), tuple(supply), tuple(demand), tuple(policies)
+        today,
+        items,
+        tuple(boms),
+        tuple(alternates),
+        tuple(stock),
+        planning_reservations,
+        tuple(supply),
+        tuple(demand),
+        tuple(policies),
     )
     available = {
         "demand": len(demand),
@@ -525,7 +642,21 @@ def load(query: QueryService, principal: Principal, today: date) -> LoadedPlanni
         "item_attributes": len(items),
         "criticality": sum(1 for i in items.values() if i.critical),
         "calendar": 1,
+        "reservations": len(commitments or []),
+        "production_orders": len(production_orders or []),
     }
     return LoadedPlanning(
-        data, suppliers, offers, deliveries, prices, last_issue, dict(on_hand), available, r.issues, can_cost
+        data,
+        suppliers,
+        offers,
+        deliveries,
+        prices,
+        last_issue,
+        dict(on_hand),
+        available,
+        r.issues,
+        can_cost,
+        commitments,
+        production_orders,
+        production_components,
     )

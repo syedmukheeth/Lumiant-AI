@@ -2,5 +2,8 @@ allowBuilds:
   sharp: false
   unrs-resolver: false
 overrides:
-  # GHSA-g3hv-75wg-m249: minimatch before 11.0.1 can be made to use excessive CPU. Only lint tools pull it in.
-  'minimatch@>=7.0.0 <11.0.1': ^11.0.1
+  # GHSA-g3hv-75wg-m249 (minimatch < 11.0.1) and GHSA-hqmv-qgp3-jx75 / related advisories (minimatch 7.4–11.0.7):
+  # excessive CPU on crafted patterns. Only lint tools pull it in. Pinned to a release at least two weeks old.
+  'minimatch@>=7.0.0 <11.0.8': 11.0.10
+  # cross-spawn < 7.1.1 (critical and high advisories, Nov 2026). Pulled in by build and lint tooling.
+  'cross-spawn@<7.1.1': 7.1.2

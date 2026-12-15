@@ -60,6 +60,9 @@ class Policies(StrictModel):
     default_rows: int = Field(default=100, ge=1, le=1000)
     query_timeout_s: float = Field(default=15.0, gt=0, le=120)
     stale_after_hours: int = Field(default=36, ge=1, le=24 * 90)
+    # "Nearing reorder level" = on hand at or above the reorder level but within this % above it. Business policy:
+    # unset means the assistant asks which proximity the user means instead of assuming one.
+    reorder_near_pct: Decimal | None = Field(default=None, gt=0, le=100)
     # Largest difference (currency units) between a source-reported value and quantity × price that is rounding.
     value_tolerance: Decimal = Field(default=Decimal("0.01"), ge=0, le=1000)
 

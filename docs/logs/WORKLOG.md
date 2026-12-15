@@ -527,3 +527,46 @@ Append-only. Newest entry at the bottom. Template in `../00-context/CONTEXT_FLOW
   - Narrowing now applies to every tool that accepts the filter (before: only 3 tools). The answer says when a filter cannot apply. Scope is checked as before.
 - **Answer tables:** search, sort, value filters for repeating columns, and CSV (formula-safe), on the returned rows only.
 - **Commands + results:** TEST_RUNS S12-1 … S12-4.
+
+## 2026-12-06 · S13 · Enterprise brief, Phase 0: audit + reorder-semantics fix (owner's master execution brief)
+- **Reproduced on production:** the screenshot question ran `below_reorder` (`mode: rules`). "Nearing" had no meaning; the 80 was a true `COUNT(*)`, but the answer gave no distinct items and no "15 of 80".
+- **Fixed:**
+  - `near` mode in `analyses/below_reorder.py` (on hand ≥ level and ≤ level × (1+p%)).
+  - Tenant policy `reorder_near_pct` (demo-alpha and demo-delta 20%; demo-beta unset).
+  - Assistant tool `near_reorder` and router rules. Resolution order: a stated %, then the tenant rule, then a clarifying question with choices.
+  - Both answers now report distinct items and truncation.
+- **Audit:** `docs/ENTERPRISE_PRODUCTION_AUDIT.md`.
+  - Production runs the rule matcher, with no LLM.
+  - No reservation, allocation or production-order datasets, so free stock and ATP are not computable.
+  - No sync layer.
+  - Phases 1–5 proposed.
+- **Commands + results:** TEST_RUNS S13-1 … S13-3.
+
+## 2026-12-14 · S14 · Phase 1: allocations, free stock, production orders (owner's enterprise brief v2)
+- **Verified first:**
+  - the reorder fix `6f9857d` is pushed, with no PR opened yet;
+  - `main` is still `d6f3c21`.
+- **Branch:** `feature/stock-position-free-stock`, stacked on the reorder fix.
+- **Canonical datasets:**
+  - `stock_reservation`, `production_order` and `production_component`;
+  - demo-delta data: PRD-5001, its reservations, a customer reservation and a closed one;
+  - the delta YAML mappings.
+- **Engine:** `planning/stock_position.py`.
+  - Physical, usable and not-usable by reason; allocated (open reservations, each counted once).
+  - Free (negative = over-allocated); unreserved customer and production demand; incoming supply.
+  - ATP as the lowest cumulative balance from each day on.
+  - Missing reservation data → None plus a gap.
+- **Loader:**
+  - non-customer reservations become MRP reservations;
+  - released production output becomes supply.
+- **API:** `GET /api/planning/stock-position`.
+- **Assistant:** tool `free_stock`.
+  - Routing for free, allocated, committed, ATP, "for new orders" and production-order use.
+  - The promise check reports each warehouse.
+  - Production-order use without an item asks which item.
+- **Docs:**
+  - `INVENTORY_ALLOCATION_AND_FREE_STOCK.md`, `PRODUCTION_ORDER_INTELLIGENCE.md` and `KNOWN_LIMITATIONS.md`;
+  - an update to the audit.
+- **Not done:** deployment. The owner merges `main`, and this Vercel account cannot reach the project. "Free hoard stock" is still undefined.
+- **Commands + results:** TEST_RUNS S14-1 … S14-2.
+

@@ -32,7 +32,10 @@ CSRF = {"X-Requested-With": "lumiant"}
 
 
 def _cache_rows(audit_store: AuditStore, tenant_id: str, action: str) -> int:
-    return sum(1 for e in audit_store.recent(tenant_id, limit=200) if e.action == action and e.reason_code == "cache")
+    # Count every row of this action, not those inside a recent-rows window: other tests in the session write
+    # audit rows for the same tenant, and a window can drop an old row while new ones arrive (ISSUES #78).
+    rows = audit_store.search(tenant_id, limit=100_000, offset=0, decision=None, action_prefix=action)
+    return sum(1 for e in rows if e.action == action and e.reason_code == "cache")
 
 
 def test_master_data_reuses_the_planning_load_and_still_audits(

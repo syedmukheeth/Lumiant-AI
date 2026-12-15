@@ -413,13 +413,18 @@ def below_reorder(ctx: ToolContext, a: WarehouseArgs) -> ToolOutput:
     res = run_below_reorder(ctx.query, ctx.principal, filters, limit=15, offset=0)
     s = res.summary or {}
     rows = res.payload()["data"]
-    answer = f"{s['flagged']} item–warehouse pairs{_in_wh(a.warehouse_id)} are below their reorder level."
+    answer = (
+        f"{s['flagged']} item–warehouse pairs{_in_wh(a.warehouse_id)} ({s.get('distinct_items', s['flagged'])} "
+        "distinct items) are below their reorder level."
+    )
     if rows:
         r = rows[0]
         answer += (
             f" The lowest coverage is {r['item_code']} in {r['warehouse_id']}: {_quantity(r['on_hand'])} on hand "
             f"against a reorder level of {_quantity(r['reorder_level'])}."
         )
+        if len(rows) < s["flagged"]:
+            answer += f" The table shows the {len(rows)} with the lowest coverage, out of {s['flagged']}."
     if s.get("pairs_without_policy"):
         answer += f" {s['pairs_without_policy']} stocked pairs have no reorder policy, so they cannot be assessed."
     cols = [
@@ -432,6 +437,67 @@ def below_reorder(ctx: ToolContext, a: WarehouseArgs) -> ToolOutput:
     ]
     return _analysis_output(
         "below_reorder", "Items below reorder level", res, cols, answer, ["Which items are in excess?"]
+    )
+
+
+class NearReorderArgs(WarehouseArgs):
+    within_pct: Decimal | None = Field(
+        default=None,
+        gt=0,
+        le=100,
+        description="Proximity: on hand at or above the reorder level but within this % above it. Omit to use the "
+        "organisation's configured rule.",
+    )
+
+
+def near_reorder(ctx: ToolContext, a: NearReorderArgs) -> ToolOutput:
+    policy = ctx.query.tenants.get(ctx.principal.tenant_id).policies.reorder_near_pct
+    pct = a.within_pct or policy
+    if pct is None:
+        raise AppError(
+            "clarification_needed",
+            "Your organisation has no 'nearing reorder' rule configured. Say how close counts, for example "
+            "'within 10% of the reorder level'.",
+            422,
+        )
+    filters = BelowReorderFilters(warehouses=(a.warehouse_id,) if a.warehouse_id else ())
+    res = run_below_reorder(ctx.query, ctx.principal, filters, limit=15, offset=0, mode="near", near_pct=pct)
+    below = run_below_reorder(ctx.query, ctx.principal, filters, limit=1, offset=0).summary or {}
+    s = res.summary or {}
+    rows = res.payload()["data"]
+    source = "the proximity you asked for" if a.within_pct else "your organisation's configured rule"
+    shown = f"{pct.normalize():f}"
+    answer = (
+        f"{s['flagged']} item–warehouse pairs{_in_wh(a.warehouse_id)} ({s['distinct_items']} distinct items) are "
+        f"nearing their reorder level: on hand is at or within {shown}% above the level ({source})."
+    )
+    if rows:
+        r = rows[0]
+        answer += (
+            f" Closest is {r['item_code']} in {r['warehouse_id']}: {_quantity(r['on_hand'])} on hand against a reorder "
+            f"level of {_quantity(r['reorder_level'])}."
+        )
+        if len(rows) < s["flagged"]:
+            answer += f" The table shows the {len(rows)} closest, out of {s['flagged']}."
+    if below.get("flagged"):
+        answer += f" Separately, {below['flagged']} pairs are already below their reorder level."
+    if s.get("pairs_without_policy"):
+        answer += f" {s['pairs_without_policy']} stocked pairs have no reorder policy, so they cannot be assessed."
+    cols = [
+        _ITEM,
+        _DESC,
+        _col("warehouse_id", "Warehouse"),
+        _col("on_hand", "On hand", "qty"),
+        _col("reorder_level", "Reorder level", "qty"),
+        _col("headroom", "Above reorder level by", "qty"),
+    ]
+    return _analysis_output(
+        "near_reorder",
+        f"Items within {shown}% of their reorder level",
+        res,
+        cols,
+        answer,
+        ["Which items are already below reorder level?", "What do I need to purchase?"],
     )
 
 
@@ -802,10 +868,18 @@ TOOLS: dict[str, ToolDef] = {
         ),
         ToolDef(
             "below_reorder",
-            "Items below their customer-defined reorder level.",
+            "Items ALREADY BELOW their customer-defined reorder level.",
             WarehouseArgs,
             (Permission.INVENTORY_READ,),
             below_reorder,
+        ),
+        ToolDef(
+            "near_reorder",
+            "Items NEARING (approaching, close to) their reorder level: at or above it but within a proximity %. "
+            "Not the same as below. Uses the organisation's configured rule unless the user states a %.",
+            NearReorderArgs,
+            (Permission.INVENTORY_READ,),
+            near_reorder,
         ),
         ToolDef(
             "excess_stock",

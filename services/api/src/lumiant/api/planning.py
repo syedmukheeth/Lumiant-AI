@@ -82,6 +82,17 @@ def supplier_trends(
     return _svc(container).supplier_trends(principal, item, as_of)
 
 
+@router.get("/stock-position")
+def stock_position(
+    principal: Reader,
+    container: Container = Depends(get_container),  # noqa: B008
+    item: Annotated[str | None, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.\-/ ]+$")] = None,
+    warehouse: Annotated[str | None, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.\-/ ]+$")] = None,
+    as_of: AsOf = None,
+) -> dict[str, Any]:
+    return _svc(container).stock_position(principal, item_id=item, warehouse_id=warehouse, today=as_of)
+
+
 @router.get("/purchase-plan")
 def purchase_plan(
     principal: CostReader,

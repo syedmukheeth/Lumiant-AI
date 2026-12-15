@@ -25,6 +25,7 @@ from lumiant.query.validator import AppliedFilter, FieldRef
 
 ID, VERSION = "below_reorder", 1
 EXCESS_ID = "excess_stock"
+NEAR_ID = "near_reorder"
 EXCESS_RULE = (
     "Item–warehouse pairs that have a customer maximum-stock policy, where on-hand quantity (sum of stock lines "
     "in the item's base unit) is above that maximum. Pairs without a maximum are never flagged."
@@ -49,6 +50,15 @@ class BelowReorderFilters:
     stages: tuple[str, ...] = ()
 
 
+def near_rule(pct: Decimal) -> str:
+    return (
+        f"Item–warehouse pairs that have a customer reorder policy, where on-hand quantity (sum of stock lines in the "
+        f"item's base unit) is at or above the reorder level but no more than {pct.normalize():f}% above it (the "
+        "tenant's 'nearing reorder' proximity rule). Pairs already below the level are counted by the below-reorder "
+        "analysis instead; pairs without a policy are never flagged."
+    )
+
+
 SHARED_ROWS = 12  # rows the Overview panel shows; the KPI, data quality and insights ask for the same page
 
 
@@ -59,15 +69,19 @@ def run_below_reorder(
     *,
     limit: int,
     offset: int,
-    mode: Literal["below", "excess"] = "below",
+    mode: Literal["below", "excess", "near"] = "below",
+    near_pct: Decimal | None = None,
 ) -> QueryResult:
-    """Below-reorder (or excess) pairs; identical requests in the same scope share one run (`analyses.cache`)."""
+    """Below-reorder, nearing-reorder or excess pairs; identical requests in the same scope share one run."""
+    if mode == "near" and (near_pct is None or near_pct <= 0):
+        raise AppError("invalid_request", "A nearing-reorder check needs a positive proximity percentage.", 400)
+    name = {"below": "below_reorder", "excess": "excess_stock", "near": f"near_reorder:{near_pct}"}[mode]
     return cached(
         query,
         principal,
-        "below_reorder" if mode == "below" else "excess_stock",
+        name,
         (filters, limit, offset),
-        lambda: _run_below_reorder(query, principal, filters, limit=limit, offset=offset, mode=mode),
+        lambda: _run_below_reorder(query, principal, filters, limit=limit, offset=offset, mode=mode, near_pct=near_pct),
     )
 
 
@@ -78,12 +92,18 @@ def _run_below_reorder(
     *,
     limit: int,
     offset: int,
-    mode: Literal["below", "excess"] = "below",
+    mode: Literal["below", "excess", "near"] = "below",
+    near_pct: Decimal | None = None,
 ) -> QueryResult:
     mapping = query.mapping(principal.tenant_id)
     below = mode == "below"
-    analysis_id, rule = (ID, RULE) if below else (EXCESS_ID, EXCESS_RULE)
-    limit_field = "reorder_level" if below else "max_stock"
+    near = mode == "near"
+    if near:
+        assert near_pct is not None
+        analysis_id, rule = NEAR_ID, near_rule(near_pct)
+    else:
+        analysis_id, rule = (ID, RULE) if below else (EXCESS_ID, EXCESS_RULE)
+    limit_field = "max_stock" if mode == "excess" else "reorder_level"
     action = f"analysis:{analysis_id}"
     required = {**REQUIRED, "reorder_policy": ("item_id", "warehouse_id", limit_field)}
     for ds, needed in required.items():
@@ -145,9 +165,12 @@ def _run_below_reorder(
     if wh is not None:
         joined = joined.outerjoin(wh, c("warehouse", "warehouse_id", wh) == c("reorder_policy", "warehouse_id", rp))
 
+    if near:
+        assert near_pct is not None
+        band = sa.and_(level > 0, on_hand >= level, on_hand <= level * (1 + near_pct / Decimal(100)))
     conditions = [
         level.is_not(None),
-        (on_hand < level) if below else (on_hand > level),
+        band if near else (on_hand < level) if below else (on_hand > level),
         *scoped(c("reorder_policy", "warehouse_id", rp)),
     ]
     for values, field in (
@@ -175,7 +198,7 @@ def _run_below_reorder(
             sa.type_coerce(on_hand, exact).label("on_hand"),
             sa.type_coerce(level, exact).label(limit_field),
             sa.type_coerce((level - on_hand) if below else (on_hand - level), exact).label(
-                "shortfall" if below else "excess"
+                "shortfall" if below else "headroom" if near else "excess"
             ),
         )
         .select_from(joined)
@@ -183,7 +206,11 @@ def _run_below_reorder(
     )
     stmt = (
         base.order_by(
-            ((on_hand / sa.func.nullif(level, 0)).asc() if below else (on_hand / sa.func.nullif(level, 0)).desc()),
+            (
+                (on_hand / sa.func.nullif(level, 0)).asc()
+                if below or near
+                else (on_hand / sa.func.nullif(level, 0)).desc()
+            ),
             c("reorder_policy", "item_id", rp),
             c("reorder_policy", "warehouse_id", rp),
         )
@@ -191,6 +218,9 @@ def _run_below_reorder(
         .offset(offset)
     )
     count_stmt = sa.select(sa.func.count().label("total")).select_from(base.subquery("q"))
+    # Distinct items, not item–warehouse pairs: "how many items" is a different number from "how many pairs".
+    counted = base.subquery("qi")
+    items_stmt = sa.select(sa.func.count(sa.distinct(counted.c.item_id)).label("items")).select_from(counted)
 
     # Pairs with stock in scope but no usable policy (master-data gap, reported, never flagged).
     pairs = (
@@ -236,6 +266,7 @@ def _run_below_reorder(
 
     raw = query.execute_select(principal, stmt, action=action, dataset="reorder_policy", fetch_limit=limit + 1)
     total, no_policy, mismatched = scalar(count_stmt), scalar(no_policy_stmt), scalar(mismatch_stmt)
+    distinct_items = scalar(items_stmt)
 
     truncated = len(raw.rows) > limit
     rows = [dict(zip(raw.columns, r, strict=True)) for r in raw.rows[:limit]]
@@ -307,7 +338,7 @@ def _run_below_reorder(
             ("uom", "string"),
             ("on_hand", "decimal"),
             (limit_field, "decimal"),
-            ("shortfall" if below else "excess", "decimal"),
+            ("shortfall" if below else "headroom" if near else "excess", "decimal"),
             ("coverage_pct", "decimal"),
         )
     ]
@@ -318,5 +349,12 @@ def _run_below_reorder(
         warnings,
         truncated,
         page={"offset": offset, "limit": limit, "total": total},
-        summary={"flagged": total, "pairs_without_policy": no_policy, "uom_mismatched_lines": mismatched},
+        summary={
+            "flagged": total,
+            "distinct_items": distinct_items,
+            "returned": len(rows),
+            "pairs_without_policy": no_policy,
+            "uom_mismatched_lines": mismatched,
+            **({"near_pct": near_pct} if near else {}),
+        },
     )
